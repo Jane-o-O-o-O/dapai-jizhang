@@ -3,7 +3,16 @@
   "cloudfunctionRoot": "cloudfunctions/",
   "libVersion": "trial",
   "packOptions": {
-    "ignore": [],
+    "ignore": [
+      {
+        "type": "folder",
+        "value": "docs"
+      },
+      {
+        "type": "folder",
+        "value": "server"
+      }
+    ],
     "include": []
   },
   "setting": {

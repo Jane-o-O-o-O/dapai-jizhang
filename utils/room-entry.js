@@ -31,11 +31,7 @@ function parseQueryFromPath(path) {
 }
 
 function normalizeRoomCode(code) {
-  var value = String(code || '').trim()
-  if (value.indexOf('poker_room:') === 0) {
-    value = value.replace('poker_room:', '')
-  }
-  return value.toUpperCase()
+  return String(code || '').trim().replace(/^poker_room:/i, '').replace(/\s/g, '').toUpperCase()
 }
 
 function getEntryFromOptions(options) {
@@ -45,7 +41,7 @@ function getEntryFromOptions(options) {
   var roomCode = rawOptions.code || sceneParams.c || sceneParams.code || ''
 
   if (!roomId && !roomCode && rawOptions.scene) {
-    roomCode = normalizeRoomCode(rawOptions.scene)
+    roomCode = normalizeRoomCode(safeDecode(rawOptions.scene))
   }
 
   return {
@@ -63,6 +59,8 @@ function getEntryFromScanResult(scanResult) {
   var result = scanResult || {}
   var pathEntry = getEntryFromPath(result.path || '')
   if (pathEntry.roomId || pathEntry.roomCode) return pathEntry
+  var linkEntry = getEntryFromPath(result.result || '')
+  if (linkEntry.roomId || linkEntry.roomCode) return linkEntry
 
   return {
     roomId: '',

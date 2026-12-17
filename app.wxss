@@ -71,3 +71,60 @@ button::after {
   color: var(--text-secondary);
   margin-bottom: 12rpx;
 }
+
+.profile-modal .modal-header {
+  position: relative;
+  justify-content: center;
+}
+
+.profile-modal .modal-close {
+  position: absolute;
+  right: 24rpx;
+}
+
+.profile-modal .form-label,
+.profile-modal .input {
+  text-align: center;
+}
+
+.profile-avatar-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.profile-avatar-remove {
+  color: var(--gold-bright);
+  font-size: 26rpx;
+  padding: 16rpx 24rpx 0;
+}
+
+.modal-mask .modal-content,
+.modal-mask .transfer-modal {
+  max-height: 96%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.modal-mask .modal-close {
+  min-width: 72rpx;
+  min-height: 72rpx;
+}
+
+.modal-footer .modal-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.4;
+  border-radius: 0;
+  background: transparent;
+}
+
+.modal-btn, .modal-close, .player-card, .round-delete,
+.bottom-btn, .action-btn, .join-scan-btn, .history-entry,
+.active-room-item, .native-score-btn, .qr-action, .theme-toggle,
+.profile-avatar-remove, .filter-tag, .search-icon, .search-clear, button {
+  cursor: pointer;
+}

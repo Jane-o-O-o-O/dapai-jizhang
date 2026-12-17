@@ -1,5 +1,6 @@
 const storage = require('../../utils/storage')
 const api = require('../../utils/api')
+const interaction = require('../../utils/interaction')
 
 Page({
   data: {
@@ -18,18 +19,14 @@ Page({
   },
 
   onShow() {
-    var that = this
     var theme = wx.getStorageSync('poker_theme') || 'light'
     this.setData({ theme: theme })
     this.setNavBar(theme)
-    clearTimeout(this._loadTimer)
-    this._loadTimer = setTimeout(function () {
-      that.loadGames()
-    }, 50)
+    this.loadGames()
   },
 
   onUnload() {
-    clearTimeout(this._loadTimer)
+    this.unloaded = true
   },
 
   setNavBar: function (theme) {
@@ -57,7 +54,9 @@ Page({
     this.applyFilter()
   },
 
-  onSearch() {
+  onSearch(event) {
+    this.setData({ keyword: interaction.submittedValue(event, this.data.keyword) })
+    wx.hideKeyboard()
     this.applyFilter()
   },
 
@@ -86,8 +85,8 @@ Page({
     const { keyword, selectedDate, currentFilter } = this.data
 
     // 关键词搜索
-    if (keyword) {
-      const kw = keyword.toLowerCase()
+    const kw = keyword.trim().toLowerCase()
+    if (kw) {
       games = games.filter(g => {
         if (g.typeName && g.typeName.toLowerCase().includes(kw)) return true
         if (g.location && g.location.toLowerCase().includes(kw)) return true
@@ -99,26 +98,19 @@ Page({
 
     // 日期筛选
     if (selectedDate) {
-      const selected = new Date(selectedDate)
-      const year = selected.getFullYear()
-      const month = selected.getMonth()
-      const day = selected.getDate()
-
-      games = games.filter(g => {
-        const gameDate = new Date(g.createdAt)
-        return gameDate.getFullYear() === year &&
-               gameDate.getMonth() === month &&
-               gameDate.getDate() === day
-      })
+      games = games.filter(g => storage.formatDate(g.createdAt, 'YYYY-MM-DD') === selectedDate)
     }
 
-    // 时间筛选
-    if (currentFilter === 'week') {
-      const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000
-      games = games.filter(g => g.createdAt >= weekAgo)
-    } else if (currentFilter === 'month') {
-      const monthAgo = Date.now() - 30 * 24 * 60 * 60 * 1000
-      games = games.filter(g => g.createdAt >= monthAgo)
+    if (currentFilter !== 'all') {
+      const now = Date.now()
+      const first = new Date(now)
+      first.setHours(0, 0, 0, 0)
+      if (currentFilter === 'week') {
+        first.setDate(first.getDate() - (first.getDay() + 6) % 7)
+      } else {
+        first.setDate(1)
+      }
+      games = games.filter(g => g.createdAt >= first.getTime() && g.createdAt <= now)
     }
 
     this._filteredGames = games
@@ -138,24 +130,28 @@ Page({
     })
   },
 
-  onCreateRoom() {
-    var profile = storage.getUserProfile()
-    if (!profile.nickname) {
-      wx.showToast({ title: '请先设置昵称', icon: 'none' })
-      return
-    }
-    wx.showLoading({ title: '创建中' })
-    api.createRoom({
-      name: profile.nickname,
-      nickname: profile.nickname,
-      avatarUrl: profile.avatarUrl
-    }).then(function (room) {
-      wx.hideLoading()
+  async onCreateRoom() {
+    if (this.creating) return
+    this.creating = true
+    try {
+      const room = await interaction.withLoading('创建中', () => api.createRoom(storage.getUserProfile()))
+      if (this.unloaded) return
       storage.saveRoom(room)
-      wx.redirectTo({ url: '/pages/room/room?id=' + room.id })
-    }).catch(function (err) {
-      wx.hideLoading()
+      wx.redirectTo({
+        url: '/pages/room/room?id=' + room.id,
+        fail: () => {
+          this.creating = false
+          wx.showToast({ title: '房间已创建，请从首页进入', icon: 'none' })
+        }
+      })
+    } catch (err) {
+      this.creating = false
+      if (this.unloaded) return
+      if (err.code === 'profile_required') {
+        wx.reLaunch({ url: '/pages/index/index?create=1' })
+        return
+      }
       wx.showToast({ title: api.getErrorMessage(err, '创建失败'), icon: 'none' })
-    })
+    }
   }
 })

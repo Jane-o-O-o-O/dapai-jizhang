@@ -4,6 +4,7 @@
     <view class="search-input-wrap">
       <input
         class="search-input"
+        confirm-type="search"
         placeholder="搜索牌局、玩家..."
         placeholder-class="search-placeholder"
         value="{{keyword}}"
@@ -36,13 +37,13 @@
 
   <!-- 牌局列表 -->
   <view class="game-list" wx:if="{{filteredCount > 0}}">
-    <game-card wx:for="{{visibleGames}}" wx:key="id" game="{{item}}" theme="{{theme}}" />
+    <game-card class="history-card" wx:for="{{visibleGames}}" wx:key="id" game="{{item}}" theme="{{theme}}" />
   </view>
 
   <!-- 空状态 -->
   <view class="empty-state" wx:if="{{filteredCount === 0}}">
-    <text class="empty-text">{{keyword ? '没有找到匹配的牌局' : '还没有牌局记录'}}</text>
-    <view class="empty-action" wx:if="{{!keyword}}" bindtap="onCreateRoom">
+    <text class="empty-text">{{keyword || selectedDate || currentFilter !== 'all' ? '没有找到匹配的牌局' : '还没有牌局记录'}}</text>
+    <view class="empty-action" wx:if="{{!keyword && !selectedDate && currentFilter === 'all'}}" bindtap="onCreateRoom">
       <text>新建牌局</text>
     </view>
   </view>

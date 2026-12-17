@@ -17,12 +17,6 @@ Component({
     topPlayer: null
   },
 
-  lifetimes: {
-    attached() {
-      this.updateDisplay()
-    }
-  },
-
   observers: {
     'game'() {
       this.updateDisplay()
@@ -32,30 +26,27 @@ Component({
   methods: {
     updateDisplay() {
       const game = this.data.game
-      if (!game || !game.createdAt) return
-
-      this.setData({
-        timeText: storage.formatDate(game.createdAt, 'YYYY-MM-DD')
-      })
-
-      if (game.status === 'finished' && game.topPlayer) {
-        this.setData({
-          topPlayer: { name: game.topPlayer.name, score: game.topPlayer.total }
-        })
-      } else if (game.status === 'finished' && game.rounds && game.rounds.length > 0) {
-        const scores = storage.calcGameScores(game)
-        const entries = Object.values(scores).sort((a, b) => b.total - a.total)
-        if (entries.length > 0) {
-          this.setData({
-            topPlayer: { name: entries[0].name, score: entries[0].total }
-          })
+      const timeText = game && game.createdAt ? storage.formatDate(game.createdAt, 'YYYY-MM-DD') : ''
+      let winner = null
+      if (game && game.status === 'finished') {
+        winner = game.topPlayer
+        if (!winner && game.rounds && game.rounds.length) {
+          const scores = Object.values(storage.calcGameScores(game))
+          winner = scores.sort((a, b) => b.total - a.total)[0]
         }
       }
+      const topPlayer = winner && winner.total > 0 ? { name: winner.name, score: winner.total } : null
+      this.setData({ timeText, topPlayer })
     },
 
     onTap() {
       const game = this.data.game
-      wx.navigateTo({ url: `/pages/game/detail?id=${game.id}` })
+      if (!game || !game.id || this.opening) return
+      this.opening = true
+      wx.navigateTo({
+        url: '/pages/game/detail?id=' + encodeURIComponent(game.id),
+        complete: () => { this.opening = false }
+      })
     }
   }
 })

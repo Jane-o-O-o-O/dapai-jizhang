@@ -97,7 +97,20 @@ function requireRoom(req, res) {
     res.status(404).json({ error: 'room_not_found' })
     return null
   }
+  if (req.method !== 'GET' && room.status !== 'playing' && !req.path.endsWith('/settlement')) {
+    res.status(409).json({ error: 'room_finished' })
+    return null
+  }
   return room
+}
+
+// 房间仍按积分存储，按百分之一积分做整数加减和结算。
+function scoreUnits(value) {
+  return Math.round(value * 100)
+}
+
+function addScores(left, right) {
+  return (scoreUnits(left) + scoreUnits(right)) / 100
 }
 
 function computeSettlement(players) {
@@ -105,8 +118,9 @@ function computeSettlement(players) {
   const creditors = []
 
   for (const player of players || []) {
-    if (player.score < 0) debtors.push({ id: player.id, name: player.name, amount: -player.score })
-    if (player.score > 0) creditors.push({ id: player.id, name: player.name, amount: player.score })
+    const units = scoreUnits(player.score)
+    if (units < 0) debtors.push({ id: player.id, name: player.name, amount: -units })
+    if (units > 0) creditors.push({ id: player.id, name: player.name, amount: units })
   }
 
   debtors.sort((a, b) => b.amount - a.amount)
@@ -122,7 +136,7 @@ function computeSettlement(players) {
       settlementList.push({
         from: debtors[i].name,
         to: creditors[j].name,
-        amount
+        amount: amount / 100
       })
     }
 
@@ -149,6 +163,7 @@ app.post('/api/auth/wechat', async function (req, res, next) {
     const secret = process.env.WECHAT_SECRET
 
     if (!code) return res.status(400).json({ error: 'code_required' })
+    if (!nickname) return res.status(400).json({ error: 'player_name_required' })
     if (!appid || !secret) return res.status(500).json({ error: 'wechat_env_missing' })
 
     const url = new URL('https://api.weixin.qq.com/sns/jscode2session')
@@ -242,8 +257,12 @@ app.put('/api/rooms/:id/owner-profile', function (req, res) {
   const owner = room.players && room.players[0]
   if (!owner) return res.status(400).json({ error: 'owner_missing' })
 
-  if (profile.nickname) owner.name = String(profile.nickname).trim()
-  if (profile.avatarUrl) owner.avatarUrl = String(profile.avatarUrl).trim()
+  if (profile.nickname !== undefined) {
+    const nickname = String(profile.nickname || '').trim()
+    if (!nickname) return res.status(400).json({ error: 'player_name_required' })
+    owner.name = nickname
+  }
+  if (profile.avatarUrl !== undefined) owner.avatarUrl = String(profile.avatarUrl || '').trim()
   room.updatedAt = now()
   saveRoom(room)
 
@@ -258,11 +277,22 @@ app.post('/api/rooms/:id/players', function (req, res) {
   const avatarUrl = String(req.body.avatarUrl || '').trim()
   if (!name) return res.status(400).json({ error: 'player_name_required' })
 
-  const existing = room.players.find(player => player.name === name)
-  if (existing) return res.json({ room, player: existing })
+  const openid = String(req.body.openid || '').trim()
+  const existing = openid
+    ? room.players.find(player => player.openid === openid)
+    : room.players.find(player => !player.openid && player.name === name)
+  if (existing) {
+    if (openid) {
+      existing.name = name
+      if (req.body.avatarUrl !== undefined) existing.avatarUrl = avatarUrl
+      room.updatedAt = now()
+      saveRoom(room)
+    }
+    return res.json({ room, player: existing })
+  }
 
-  const player = { id: genId(), name, avatarUrl, score: 0, openid: req.body.openid || '' }
-  const teaIndex = room.players.findIndex(item => item.name === '茶水')
+  const player = { id: genId(), name, avatarUrl, score: 0, openid }
+  const teaIndex = room.players.findIndex(item => !item.openid && item.name === '茶水')
   if (teaIndex >= 0) room.players.splice(teaIndex, 0, player)
   else room.players.push(player)
 
@@ -277,10 +307,14 @@ app.post('/api/rooms/:id/rounds', function (req, res) {
 
   const sourceId = String(req.body.sourceId || '').trim()
   const targetId = String(req.body.targetId || '').trim()
-  const amount = Number.parseInt(req.body.amount, 10)
+  const value = req.body.amount
 
   if (!sourceId || !targetId) return res.status(400).json({ error: 'source_and_target_required' })
-  if (!Number.isFinite(amount) || amount <= 0) return res.status(400).json({ error: 'amount_invalid' })
+  if (sourceId === targetId) return res.status(400).json({ error: 'invalid_source' })
+  if (!['string', 'number'].includes(typeof value) || !/^(?:\d{1,6}(?:\.\d{1,2})?|\.\d{1,2})$/.test(value) || Number(value) === 0) {
+    return res.status(400).json({ error: 'amount_invalid' })
+  }
+  const amount = Number(value)
 
   const source = room.players.find(player => player.id === sourceId)
   const target = room.players.find(player => player.id === targetId)
@@ -299,8 +333,8 @@ app.post('/api/rooms/:id/rounds', function (req, res) {
   }
 
   room.rounds.push(round)
-  source.score -= amount
-  target.score += amount
+  source.score = addScores(source.score, -amount)
+  target.score = addScores(target.score, amount)
   room.updatedAt = now()
 
   saveRoom(room)
@@ -316,7 +350,7 @@ app.delete('/api/rooms/:id/rounds/:roundId', function (req, res) {
 
   for (const player of room.players) {
     const delta = round.scores[player.id]
-    if (delta !== undefined) player.score -= delta
+    if (delta !== undefined) player.score = addScores(player.score, -delta)
   }
 
   room.rounds = room.rounds.filter(item => item.id !== req.params.roundId)
@@ -339,12 +373,11 @@ app.post('/api/rooms/:id/finish', function (req, res) {
   room.status = 'finished'
   room.finishedAt = now()
   room.updatedAt = room.finishedAt
-  saveRoom(room)
 
   const game = {
     id: room.id,
     typeName: room.name || '房间',
-    players: room.players.map(player => ({ id: player.id, name: player.name })),
+    players: room.players.map(player => ({ id: player.id, name: player.name, openid: player.openid || '' })),
     rounds: room.rounds,
     baseScore: 1,
     location: '',
@@ -354,7 +387,15 @@ app.post('/api/rooms/:id/finish', function (req, res) {
     updatedAt: room.updatedAt,
     finishedAt: room.finishedAt
   }
-  saveHistory(game)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    saveRoom(room)
+    saveHistory(game)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
 
   res.json({ room, game })
 })

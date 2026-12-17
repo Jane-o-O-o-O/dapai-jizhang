@@ -65,6 +65,7 @@ function summarizeGame(game) {
 function summarizeRoom(room) {
   return {
     id: room.id,
+    revision: room.revision || 0,
     name: room.name,
     players: room.players || [],
     status: room.status,
@@ -138,9 +139,6 @@ function formatDate(date, fmt) {
 function init() {
   const initialized = wx.getStorageSync(KEYS.INITIALIZED)
   if (!initialized) {
-    wx.setStorageSync(KEYS.GAMES, [])
-    wx.setStorageSync(KEYS.ROOMS, [])
-    wx.setStorageSync(KEYS.USER_PROFILE, { nickname: '', avatarUrl: '' })
     wx.setStorageSync(KEYS.INITIALIZED, true)
   }
 
@@ -195,6 +193,15 @@ function deleteGame(id) {
 
 // ========== 统计 ==========
 
+// 存储继续使用原有的积分数值，运算时以 0.01 积分为整数单位。
+function scoreUnits(value) {
+  return Math.round(value * 100)
+}
+
+function addScores(left, right) {
+  return (scoreUnits(left) + scoreUnits(right)) / 100
+}
+
 // 计算单个牌局的玩家总分
 function calcGameScores(game) {
   const result = {}
@@ -204,10 +211,15 @@ function calcGameScores(game) {
   players.forEach(p => {
     result[p.id] = { name: p.name, total: 0 }
   })
+  if (!game.rounds && Array.isArray(game.playerTotals)) {
+    game.playerTotals.forEach(item => {
+      if (result[item.id]) result[item.id].total = item.total
+    })
+  }
   rounds.forEach(round => {
     for (let pid in round.scores) {
       if (result[pid]) {
-        result[pid].total += round.scores[pid]
+        result[pid].total = addScores(result[pid].total, round.scores[pid])
       }
     }
   })
@@ -240,7 +252,10 @@ function getUserStats() {
   let gamesForWinRate = 0
 
   games.forEach(game => {
-    const playerEntry = (game.players || []).find(p => p.name === profile.nickname)
+    const players = game.players || []
+    const playerEntry = players.some(p => p.openid)
+      ? players.find(p => p.openid && p.openid === profile.openid)
+      : players.find(p => p.name === profile.nickname)
     if (!playerEntry) return
 
     // 只统计已结束的牌局
@@ -248,9 +263,9 @@ function getUserStats() {
 
     totalGames++
 
-    const totals = Array.isArray(game.playerTotals) ? game.playerTotals : Object.values(calcGameScores(game))
+    const totals = Array.isArray(game.playerTotals) ? game.playerTotals : summarizeGame(game).playerTotals
     const playerScore = totals.find(function (item) {
-      return item.name === profile.nickname
+      return item.id === playerEntry.id
     })
     if (!playerScore) return
 
@@ -296,6 +311,10 @@ function saveRoom(room) {
     if (rooms[i].id === room.id) { index = i; break }
   }
   if (index >= 0) {
+    const saved = rooms[index]
+    if (saved.revision > (room.revision || 0) || (saved.status === 'finished' && room.status === 'playing')) {
+      return getRoomById(room.id)
+    }
     rooms[index] = summary
   } else {
     rooms.unshift(summary)
@@ -362,7 +381,7 @@ function createRoom(playerName, avatarUrl) {
 
 function addPlayerToRoom(roomId, playerName, avatarUrl) {
   var room = getRoomById(roomId)
-  if (!room) return null
+  if (!room || room.status !== 'playing' || !String(playerName || '').trim()) return null
 
   for (var i = 0; i < room.players.length; i++) {
     if (room.players[i].name === playerName) return room
@@ -396,7 +415,7 @@ function addPlayerToRoom(roomId, playerName, avatarUrl) {
 
 function syncRoomOwnerProfile(roomId, profile) {
   var room = getRoomById(roomId)
-  if (!room || !room.players || room.players.length === 0 || !profile) return room
+  if (!room || room.status !== 'playing' || !room.players || room.players.length === 0 || !profile) return room
 
   var owner = room.players[0]
   var changed = false
@@ -406,7 +425,7 @@ function syncRoomOwnerProfile(roomId, profile) {
     changed = true
   }
 
-  if (profile.avatarUrl && owner.avatarUrl !== profile.avatarUrl) {
+  if (typeof profile.avatarUrl === 'string' && owner.avatarUrl !== profile.avatarUrl) {
     owner.avatarUrl = profile.avatarUrl
     changed = true
   }
@@ -421,7 +440,12 @@ function syncRoomOwnerProfile(roomId, profile) {
 
 function addRoomRound(roomId, scores, note, amount) {
   var room = getRoomById(roomId)
-  if (!room) return null
+  if (!room || room.status !== 'playing' || !scores) return null
+  const ids = Object.keys(scores)
+  if (!ids.length || ids.some(id => !room.players.some(p => p.id === id))) return null
+  if (ids.some(id => !Number.isFinite(scores[id]) || scoreUnits(scores[id]) / 100 !== scores[id])) return null
+  if (ids.reduce((total, id) => total + scoreUnits(scores[id]), 0) !== 0) return null
+  if (amount != null && (!Number.isFinite(amount) || amount < 0 || scoreUnits(amount) / 100 !== amount)) return null
 
   var round = {
     id: genId(),
@@ -435,7 +459,7 @@ function addRoomRound(roomId, scores, note, amount) {
   for (var i = 0; i < room.players.length; i++) {
     var pid = room.players[i].id
     if (scores[pid] !== undefined) {
-      room.players[i].score += scores[pid]
+      room.players[i].score = addScores(room.players[i].score, scores[pid])
     }
   }
 
@@ -446,7 +470,7 @@ function addRoomRound(roomId, scores, note, amount) {
 
 function deleteRoomRound(roomId, roundId) {
   var room = getRoomById(roomId)
-  if (!room) return null
+  if (!room || room.status !== 'playing') return null
 
   var round = null
   for (var i = 0; i < room.rounds.length; i++) {
@@ -460,7 +484,7 @@ function deleteRoomRound(roomId, roundId) {
     for (var i = 0; i < room.players.length; i++) {
       var pid = room.players[i].id
       if (round.scores[pid] !== undefined) {
-        room.players[i].score -= round.scores[pid]
+        room.players[i].score = addScores(room.players[i].score, -round.scores[pid])
       }
     }
     room.rounds = room.rounds.filter(function (r) { return r.id !== roundId })
@@ -473,19 +497,27 @@ function deleteRoomRound(roomId, roundId) {
 
 function finishRoom(roomId) {
   var room = getRoomById(roomId)
-  if (!room) return null
+  if (!room || room.status !== 'playing') return room
 
   room.status = 'finished'
   room.finishedAt = Date.now()
   room.updatedAt = Date.now()
-  saveRoom(room)
+  archiveRoom(room)
+  return room
+}
 
-  // 创建游戏记录，用于历史记录和统计
+function archiveRoom(room) {
+  // 先保存完整历史，再更改本地房间状态。中途失败后可从进行中列表重试。
+  saveFinishedGame(room)
+  saveRoom(room)
+}
+
+function saveFinishedGame(room) {
   var game = {
     id: room.id,
     typeName: room.name || '房间',
     players: room.players.map(function (p) {
-      return { id: p.id, name: p.name }
+      return { id: p.id, name: p.name, openid: p.openid || '' }
     }),
     rounds: room.rounds,
     baseScore: 1,
@@ -496,9 +528,7 @@ function finishRoom(roomId) {
     updatedAt: room.updatedAt,
     finishedAt: room.finishedAt
   }
-  saveGame(game)
-
-  return room
+  return saveGame(game)
 }
 
 function clearPlayingRoomsByPlayer(playerName) {
@@ -532,6 +562,8 @@ function checkAutoFinishRooms() {
   var timeout = 12 * 60 * 60 * 1000 // 12小时
 
   for (var i = 0; i < rooms.length; i++) {
+    // 云端房间由云端决定何时结算，不能按某台设备的缓存时间结束。
+    if (rooms[i].revision || (rooms[i].players || []).some(player => player.openid)) continue
     if (rooms[i].status === 'playing') {
       var lastUpdate = rooms[i].updatedAt || rooms[i].createdAt
       if (now - lastUpdate > timeout) {
@@ -567,6 +599,8 @@ module.exports = {
   addRoomRound,
   deleteRoomRound,
   finishRoom,
+  archiveRoom,
+  saveFinishedGame,
   clearPlayingRoomsByPlayer,
   checkAutoFinishRooms
 }

@@ -2,6 +2,7 @@ var storage = require('../../utils/storage')
 var api = require('../../utils/api')
 var qrcode = require('../../utils/qrcode')
 var roomEntry = require('../../utils/room-entry')
+const interaction = require('../../utils/interaction')
 
 Page({
   data: {
@@ -13,8 +14,8 @@ Page({
     displayRounds: [],
     showNumpad: false,
     scoringPlayer: {},
-    scoringIndex: 0,
     scoreInput: '',
+    keyboardHeight: 0,
     showQR: false,
     qrRows: [],
     qrImageUrl: '',
@@ -23,8 +24,6 @@ Page({
     showProfileModal: false,
     profileNickname: '',
     profileAvatarUrl: '',
-    pendingJoinRoom: null,
-    checkingInvitedProfile: false,
     showSettlement: false,
     settlementList: []
   },
@@ -37,45 +36,98 @@ Page({
   },
 
   onShow: function () {
-    var that = this
     this.roomVisible = true
-    if (!this.data.roomId) {
-      this.loadRoomByCode()
-      return
-    }
-    this.loadRoom().then(function () {
-      if (that.roomVisible) that.startRoomSync()
-    }).catch(function () {})
+    interaction.listenForEscape(this)
+    if (!this.data.showProfileModal && this.data.room.status === 'playing') this.enterRoom()
   },
 
   onHide: function () {
     this.roomVisible = false
+    interaction.stopListening(this)
     this.stopRoomSync()
   },
 
   onUnload: function () {
-    this.roomVisible = false
-    this.stopRoomSync()
+    this.onHide()
+    clearTimeout(this.submitTimer)
+    clearTimeout(this.backTimer)
+    this.unloaded = true
   },
 
-  loadRoomByCode: function () {
-    var code = this.data.pendingRoomCode || ''
-    var that = this
-    if (!code) return
+  onKeyboardHeightChange: interaction.onKeyboardHeightChange,
 
-    wx.showLoading({ title: '进入中' })
-    api.getRoomByCode(code).then(function (room) {
+  onEscape() {
+    if (this.data.showNumpad) this.onCloseNumpad()
+    else if (this.data.showQR) this.onCloseQR()
+    else if (this.data.showSettlement) this.onCloseSettlement()
+    else if (this.data.showProfileModal) this.onLeaveRoom()
+  },
+
+  stopTap() {},
+
+  async enterRoom() {
+    if (this.entering || this.unloaded || this.leaving) return
+    this.entering = true
+    wx.showLoading({ title: '进入中', mask: true })
+    try {
+      if (!this.data.roomId) {
+        const room = await api.getRoomByCode(this.data.pendingRoomCode)
+        if (this.unloaded) return
+        this.setData({ roomId: room.id, pendingRoomCode: '' })
+      }
+
+      // 扫码、分享、房间码和重进都由云函数确认微信身份和座位。
+      const result = await api.addPlayer(this.data.roomId)
+      if (this.unloaded) return
+      const profile = result.profile || await api.getMyProfile()
+      if (!profile || !profile.openid || result.player.openid !== profile.openid) {
+        throw new Error('openid_required')
+      }
+      this.openid = profile.openid
+      storage.saveUserProfile(profile)
+      this.setData({ showProfileModal: false, keyboardHeight: 0 })
+      this.applyRemoteRoom(result.room)
+      if (this.roomVisible) this.startRoomSync()
+    } catch (err) {
+      if (this.unloaded) return
+      if (err.code === 'room_finished' && this.openid) {
+        await this.pollRoom()
+        if (this.data.room.status === 'finished') return
+      }
+      if (err.code === 'profile_required') {
+        this.nicknameDraft = undefined
+        const profile = err.response.profile || {}
+        this.setData({
+          showProfileModal: true,
+          profileNickname: profile.nickname || '',
+          profileAvatarUrl: profile.avatarUrl || ''
+        })
+        return
+      }
+      const canRetry = !['room_finished', 'room_not_found', 'room_code_required'].includes(err.code)
+      wx.showModal({
+        title: '进入房间失败',
+        content: api.getErrorMessage(err, '请检查网络后重试'),
+        showCancel: canRetry,
+        cancelText: '返回',
+        confirmText: canRetry ? '重试' : '返回首页',
+        success: res => {
+          if (res.confirm && canRetry) this.enterRoom()
+          else this.onLeaveRoom()
+        }
+      })
+    } finally {
       wx.hideLoading()
-      storage.saveRoom(room)
-      that.setData({ roomId: room.id, pendingRoomCode: '' })
-      that.applyRoom(room)
-      that.ensureCurrentPlayer(room, true)
-      if (that.roomVisible) that.startRoomSync()
-    }).catch(function (err) {
-      wx.hideLoading()
-      wx.showToast({ title: api.getErrorMessage(err, '进入失败'), icon: 'none' })
-      setTimeout(function () { wx.reLaunch({ url: '/pages/index/index' }) }, 1500)
-    })
+      this.entering = false
+    }
+  },
+
+  onLeaveRoom: function () {
+    if (this.leaving || this.savingProfile || this.unloaded) return
+    this.leaving = true
+    clearTimeout(this.submitTimer)
+    clearTimeout(this.backTimer)
+    wx.reLaunch({ url: '/pages/index/index', fail: () => { this.leaving = false } })
   },
 
   setNavBar: function (theme) {
@@ -86,22 +138,9 @@ Page({
     }
   },
 
-  loadRoom: function () {
-    var that = this
-    return api.getRoom(this.data.roomId).then(function (room) {
-      storage.saveRoom(room)
-      that.applyRoom(room)
-      that.ensureCurrentPlayer(room, true)
-      return room
-    }).catch(function (err) {
-      wx.showToast({ title: api.getErrorMessage(err, '加载失败'), icon: 'none' })
-      setTimeout(function () { wx.reLaunch({ url: '/pages/index/index' }) }, 1500)
-      throw err
-    })
-  },
 
   startRoomSync: function () {
-    if (!this.data.roomId) return
+    if (!this.data.roomId || this.data.room.status !== 'playing') return
     this.stopRoomSync()
 
     if (!this.startRoomWatch()) {
@@ -110,6 +149,8 @@ Page({
   },
 
   stopRoomSync: function () {
+    this.syncVersion = (this.syncVersion || 0) + 1
+    clearTimeout(this.watchTimeout)
     if (this.roomWatcher) {
       try {
         this.roomWatcher.close()
@@ -119,31 +160,42 @@ Page({
       this.roomWatcher = null
     }
 
-    if (this.roomPollTimer) {
-      clearInterval(this.roomPollTimer)
-      this.roomPollTimer = null
-    }
-    this.roomPolling = false
+    this.stopRoomPolling()
+  },
+
+  stopRoomPolling() {
+    clearInterval(this.roomPollTimer)
+    this.roomPollTimer = null
+    this.pollRequest = null
   },
 
   startRoomWatch: function () {
     var that = this
+    const version = this.syncVersion
     if (!wx.cloud || !wx.cloud.database) return false
 
     try {
       var db = wx.cloud.database()
+      this.watchTimeout = setTimeout(() => this.startRoomPolling(), 5000)
       this.roomWatcher = db.collection('poker_rooms').doc(this.data.roomId).watch({
         onChange: function (snapshot) {
+          if (!that.roomVisible || version !== that.syncVersion) return
+          clearTimeout(that.watchTimeout)
           var room = that.getRoomFromSnapshot(snapshot)
-          if (room) that.applyRemoteRoom(room)
+          if (!room) return that.startRoomPolling()
+          that.stopRoomPolling()
+          that.applyRemoteRoom(room)
         },
         onError: function (err) {
+          if (version !== that.syncVersion) return
+          clearTimeout(that.watchTimeout)
           console.error('room watch failed', err)
           if (!that.roomPollTimer) that.startRoomPolling()
         }
       })
       return true
     } catch (err) {
+      clearTimeout(this.watchTimeout)
       console.error('start room watch failed', err)
       this.roomWatcher = null
       return false
@@ -152,25 +204,25 @@ Page({
 
   startRoomPolling: function () {
     var that = this
-    if (this.roomPollTimer || !this.data.roomId) return
+    if (!this.roomVisible || this.roomPollTimer || this.data.room.status !== 'playing') return
 
     this.roomPollTimer = setInterval(function () {
       that.pollRoom()
     }, 2000)
   },
 
-  pollRoom: function () {
-    var that = this
-    if (this.roomPolling || !this.data.roomId) return
-    this.roomPolling = true
-
-    api.getRoom(this.data.roomId).then(function (room) {
-      that.applyRemoteRoom(room)
-    }).catch(function (err) {
+  async pollRoom() {
+    if (this.pollRequest || !this.data.roomId || !this.roomVisible) return
+    const request = api.getRoom(this.data.roomId)
+    this.pollRequest = request
+    try {
+      const room = await request
+      if (this.pollRequest === request) this.applyRemoteRoom(room)
+    } catch (err) {
       console.error('poll room failed', err)
-    }).then(function () {
-      that.roomPolling = false
-    })
+    } finally {
+      if (this.pollRequest === request) this.pollRequest = null
+    }
   },
 
   getRoomFromSnapshot: function (snapshot) {
@@ -186,174 +238,90 @@ Page({
   },
 
   applyRemoteRoom: function (room) {
-    if (!room || room.id !== this.data.roomId) return
-
-    var current = this.data.room || {}
-    if (current.updatedAt === room.updatedAt && current.rounds && room.rounds && current.rounds.length === room.rounds.length) {
-      return
+    if (this.unloaded || !room || room.id !== this.data.roomId) return
+    const current = this.data.room
+    if (current.id === room.id) {
+      if (current.revision && (room.revision || 0) <= current.revision) return
+      if (!current.revision && !room.revision && room.updatedAt < current.updatedAt) return
     }
 
-    storage.saveRoom(room)
-    this.applyRoom(room)
-  },
-
-  isProfileReady: function (profile) {
-    return !!(profile && profile.nickname && profile.avatarUrl)
-  },
-
-  isCurrentUserInRoom: function (room) {
-    var profile = storage.getUserProfile()
-    var nickname = profile.nickname || ''
-    var players = (room && room.players) || []
-
-    for (var i = 0; i < players.length; i++) {
-      if (nickname && players[i].name === nickname) return true
+    const players = room.players.map(player => ({
+      ...player,
+      initial: Array.from(player.name || '')[0] || '?'
+    }))
+    const mine = players.find(player => player.openid && player.openid === this.openid)
+    const myPlayerId = mine ? mine.id : ''
+    const viewRoom = { ...room, players }
+    const patch = {
+      myPlayerId,
+      room: viewRoom,
+      displayRounds: this.buildDisplayRounds(viewRoom, myPlayerId)
     }
-    return false
-  },
-
-  ensureCurrentPlayer: function (room, requireCloudProfile) {
-    var that = this
-
-    if (!room || room.status !== 'playing') return
-    if (this.isCurrentUserInRoom(room)) return
-
-    if (requireCloudProfile) {
-      this.ensureInvitedProfile(room)
-      return
+    if (this.data.showNumpad) {
+      const target = players.find(player => player.id === this.data.scoringPlayer.id)
+      if (target && mine && target.id !== myPlayerId) patch.scoringPlayer = target
+      else patch.showNumpad = false
     }
-
-    this.joinRoomWithProfile(room, storage.getUserProfile())
-  },
-
-  ensureInvitedProfile: function (room) {
-    var that = this
-
-    if (this.data.showProfileModal || this.data.checkingInvitedProfile) return
-    this.setData({ checkingInvitedProfile: true })
-
-    api.getMyProfile().then(function (profile) {
-      that.setData({ checkingInvitedProfile: false })
-      if (that.isProfileReady(profile)) {
-        storage.saveUserProfile({
-          nickname: profile.nickname,
-          avatarUrl: profile.avatarUrl
-        })
-        that.joinRoomWithProfile(room, profile)
-        return
-      }
-
-      var localProfile = storage.getUserProfile()
-      that.setData({
-        pendingJoinRoom: room,
-        showProfileModal: true,
-        profileNickname: (profile && profile.nickname) || localProfile.nickname || '',
-        profileAvatarUrl: (profile && profile.avatarUrl) || localProfile.avatarUrl || ''
-      })
-    }).catch(function (err) {
-      console.error('load profile failed', err)
-      wx.showToast({ title: api.getErrorMessage(err, '请先完善资料'), icon: 'none' })
-      that.setData({
-        checkingInvitedProfile: false,
-        pendingJoinRoom: room,
-        showProfileModal: true,
-        profileNickname: storage.getUserProfile().nickname || '',
-        profileAvatarUrl: storage.getUserProfile().avatarUrl || ''
-      })
-    })
-  },
-
-  joinRoomWithProfile: function (room, profile) {
-    var that = this
-    var nickname = (profile && profile.nickname) || ''
-    var avatarUrl = (profile && profile.avatarUrl) || ''
-
-    if (!nickname || !avatarUrl) {
-      this.setData({
-        pendingJoinRoom: room,
-        showProfileModal: true,
-        profileNickname: nickname,
-        profileAvatarUrl: avatarUrl
-      })
-      return
+    if (this.data.showSettlement && room.revision > this.settlementRevision && room.status === 'playing') {
+      patch.showSettlement = false
+      wx.showToast({ title: '房间已更新，请重新结算', icon: 'none' })
     }
-
-    api.addPlayer(room.id, {
-      name: nickname,
-      avatarUrl: avatarUrl
-    }).then(function (updatedRoom) {
-      storage.saveRoom(updatedRoom)
-      that.applyRoom(updatedRoom)
-    }).catch(function (err) {
-      console.error('auto join room failed', err)
-    })
-  },
-
-  onProfileNicknameInput: function (e) {
-    this.setData({ profileNickname: e.detail.value })
+    if (room.status === 'finished') {
+      this.stopRoomSync()
+      patch.showNumpad = false
+      patch.showSettlement = false
+      patch.showQR = false
+    }
+    if (this.data.showNumpad && patch.showNumpad === false) wx.hideKeyboard()
+    this.setData(patch)
+    try {
+      if (mine && room.status === 'finished') storage.archiveRoom(room)
+      else storage.saveRoom(room)
+    } catch (err) {
+      console.error('cache room failed', err)
+      wx.showToast({ title: '本机存储不足，房间已同步到云端', icon: 'none' })
+    }
   },
 
   onChooseProfileAvatar: function (e) {
-    this.setData({ profileAvatarUrl: e.detail.avatarUrl })
+    if (e.detail.avatarUrl) this.setData({ profileAvatarUrl: e.detail.avatarUrl })
   },
 
-  onSaveInvitedProfile: function () {
-    var nickname = (this.data.profileNickname || '').trim()
-    var avatarUrl = this.data.profileAvatarUrl || ''
-    var room = this.data.pendingJoinRoom
-    var that = this
+  onRemoveProfileAvatar: function () {
+    this.setData({ profileAvatarUrl: '' })
+  },
 
-    if (!avatarUrl) {
-      wx.showToast({ title: '请先添加头像', icon: 'none' })
-      return
-    }
+  onNicknameInput: interaction.onNicknameInput,
+
+  onSaveTap() {
+    interaction.submitOnTap(this, this.onSaveInvitedProfile, this.data.profileNickname)
+  },
+
+  async onSaveInvitedProfile(e) {
+    clearTimeout(this.submitTimer)
+    if (this.savingProfile || this.entering || !this.data.showProfileModal || this.leaving) return
+    const nickname = interaction.submittedValue(e, '', 'nickname').trim()
+    const avatarUrl = this.data.profileAvatarUrl
     if (!nickname) {
       wx.showToast({ title: '请输入昵称', icon: 'none' })
       return
     }
 
-    wx.showLoading({ title: '保存中' })
-    api.saveMyProfile({
-      nickname: nickname,
-      avatarUrl: avatarUrl
-    }).then(function (profile) {
-      wx.hideLoading()
-      storage.saveUserProfile({
-        nickname: profile.nickname,
-        avatarUrl: profile.avatarUrl
-      })
-      that.setData({
-        showProfileModal: false,
-        pendingJoinRoom: null,
-        checkingInvitedProfile: false
-      })
-      that.joinRoomWithProfile(room, profile)
-    }).catch(function (err) {
-      wx.hideLoading()
-      wx.showToast({ title: api.getErrorMessage(err, '保存失败'), icon: 'none' })
-    })
-  },
-
-  findMyPlayerId: function (room) {
-    var profile = storage.getUserProfile()
-    var nickname = profile.nickname || ''
-    var players = (room && room.players) || []
-    for (var i = 0; i < players.length; i++) {
-      if (players[i].name === nickname) return players[i].id
+    this.setData({ profileNickname: nickname })
+    this.savingProfile = true
+    wx.hideKeyboard()
+    try {
+      const saved = await interaction.withLoading('保存中', () => api.saveMyProfile({ nickname, avatarUrl }))
+      if (this.unloaded) return
+      storage.saveUserProfile(saved)
+      this.setData({ profileAvatarUrl: saved.avatarUrl })
+    } catch (err) {
+      wx.showToast({ title: api.getErrorMessage(err, '保存失败，请重试'), icon: 'none' })
+      return
+    } finally {
+      this.savingProfile = false
     }
-    return ''
-  },
-
-  applyRoom: function (room) {
-    var myPlayerId = this.findMyPlayerId(room)
-    for (var i = 0; i < room.players.length; i++) {
-      room.players[i].initial = room.players[i].name.charAt(0)
-    }
-    this.setData({
-      myPlayerId: myPlayerId,
-      room: room,
-      displayRounds: this.buildDisplayRounds(room, myPlayerId)
-    })
+    if (!this.unloaded) await this.enterRoom()
   },
 
   buildDisplayRounds: function (room, myPlayerId) {
@@ -418,116 +386,95 @@ Page({
   },
 
   onPlayerAvatarError: function (e) {
-    var index = e.currentTarget.dataset.index
-    var room = this.data.room
-    if (!room || !room.players || !room.players[index]) return
-
-    room.players[index].avatarUrl = ''
-    storage.saveRoom(room)
-    this.setData({ room: room })
+    const index = e.currentTarget.dataset.index
+    const player = this.data.room.players[index]
+    if (player && player.id === e.currentTarget.dataset.id) {
+      this.setData({ ['room.players[' + index + '].avatarUrl']: '' })
+    }
   },
 
   onScoringAvatarError: function () {
-    var index = this.data.scoringIndex
-    var room = this.data.room
-    if (!room || !room.players || !room.players[index]) return
-
-    room.players[index].avatarUrl = ''
-    storage.saveRoom(room)
-    this.setData({
-      room: room,
-      scoringPlayer: room.players[index]
-    })
+    this.setData({ 'scoringPlayer.avatarUrl': '' })
   },
 
   // ========== 头像点击 → 转分 ==========
 
-  onTapPlayer: function (e) {
-    var playerId = e.currentTarget.dataset.id
-    var index = e.currentTarget.dataset.index
-    if (playerId === this.data.myPlayerId) return
+  onTapPlayer(e) {
+    const { room, myPlayerId, showNumpad, showSettlement, showQR } = this.data
+    if (this.writingRoom || showNumpad || showSettlement || showQR || !myPlayerId || room.status !== 'playing') return
+    const player = room.players.find(item => item.id === e.currentTarget.dataset.id)
+    if (!player || player.id === myPlayerId) return
 
-    var player = null
-    for (var i = 0; i < this.data.room.players.length; i++) {
-      if (this.data.room.players[i].id === playerId) {
-        player = this.data.room.players[i]
-        break
-      }
-    }
-    if (!player) return
-
-    this.setData({
-      showNumpad: true,
-      scoringPlayer: player,
-      scoringIndex: index,
-      scoreInput: ''
-    })
+    this.pendingScore = null
+    this.setData({ showNumpad: true, scoringPlayer: player, scoreInput: '', keyboardHeight: 0 })
   },
 
-  onCloseNumpad: function () {
+  onCloseNumpad() {
+    if (this.writingRoom) return
     wx.hideKeyboard()
-    this.setData({ showNumpad: false })
+    this.setData({ showNumpad: false, keyboardHeight: 0 })
   },
 
-  onScoreInput: function (e) {
-    var value = (e.detail.value || '').replace(/\D/g, '').slice(0, 6)
-    this.setData({ scoreInput: value })
+  onScoreInput(e) {
+    this.setData({ scoreInput: e.detail.value })
   },
 
-  onConfirmScore: function () {
-    var value = parseInt(this.data.scoreInput, 10)
-    if (isNaN(value) || value === 0) {
-      wx.showToast({ title: '请输入数字', icon: 'none' })
+  async onConfirmScore(event) {
+    const { room, myPlayerId, scoringPlayer, scoreInput, showNumpad } = this.data
+    if (!showNumpad || this.writingRoom || room.status !== 'playing') return
+    const input = interaction.submittedValue(event, scoreInput).trim()
+    if (!/^(?:\d{1,6}(?:\.\d{1,2})?|\.\d{1,2})$/.test(input) || Number(input) === 0) {
+      wx.showToast({ title: api.getErrorMessage({ code: 'amount_invalid' }), icon: 'none' })
       return
     }
 
-    var sourceId = this.data.myPlayerId
-    var targetId = this.data.scoringPlayer.id
-    if (!sourceId) {
-      wx.showToast({ title: '当前用户不在房间内', icon: 'none' })
+    const targetId = scoringPlayer.id
+    if (!myPlayerId || myPlayerId === targetId || !room.players.some(p => p.id === targetId)) {
+      wx.showToast({ title: '请重新选择玩家', icon: 'none' })
       return
     }
+    const amount = Number(input)
+    // 网络超时后按原值重试沿用请求号，新的记分弹窗重新生成。
+    if (!this.pendingScore || this.pendingScore.amount !== amount) {
+      this.pendingScore = { amount, requestId: storage.genId() }
+    }
+    this.writingRoom = true
+    this.setData({ scoreInput: input })
     wx.hideKeyboard()
-    wx.showLoading({ title: '保存中' })
-    var that = this
-    api.addRound(this.data.roomId, sourceId, targetId, value).then(function (room) {
-      wx.hideLoading()
-      storage.saveRoom(room)
-      that.setData({ showNumpad: false })
-      that.applyRoom(room)
-    }).catch(function (err) {
-      wx.hideLoading()
-      wx.showToast({ title: api.getErrorMessage(err, '保存失败'), icon: 'none' })
-    })
+    try {
+      const updated = await interaction.withLoading('保存中', () =>
+        api.addRound(room.id, myPlayerId, targetId, amount, this.pendingScore.requestId))
+      if (this.unloaded) return
+      this.setData({ showNumpad: false, keyboardHeight: 0 })
+      this.applyRemoteRoom(updated)
+    } catch (err) {
+      if (!this.unloaded) wx.showToast({ title: api.getErrorMessage(err, '保存失败，请重试'), icon: 'none' })
+    } finally {
+      this.writingRoom = false
+    }
   },
 
-  // ========== 删除记录 ==========
-
-  onDeleteRound: function (e) {
-    var that = this
-    var roundId = e.currentTarget.dataset.id
-    wx.showModal({
-      title: '确认删除',
-      content: '删除这条记录？',
-      success: function (res) {
-        if (res.confirm) {
-          wx.showLoading({ title: '删除中' })
-          api.deleteRound(that.data.roomId, roundId).then(function (room) {
-            wx.hideLoading()
-            storage.saveRoom(room)
-            that.applyRoom(room)
-          }).catch(function (err) {
-            wx.hideLoading()
-            wx.showToast({ title: api.getErrorMessage(err, '删除失败'), icon: 'none' })
-          })
-        }
-      }
-    })
+  async onDeleteRound(e) {
+    const roundId = e.currentTarget.dataset.id
+    const { room, myPlayerId } = this.data
+    if (this.writingRoom || !myPlayerId || room.status !== 'playing' || !room.rounds.some(r => r.id === roundId)) return
+    this.writingRoom = true
+    try {
+      const result = await wx.showModal({ title: '确认删除', content: '删除这条记录？' })
+      if (!result.confirm || this.unloaded || this.data.room.status !== 'playing') return
+      const updated = await interaction.withLoading('删除中', () => api.deleteRound(room.id, roundId))
+      this.applyRemoteRoom(updated)
+    } catch (err) {
+      if (!this.unloaded) wx.showToast({ title: api.getErrorMessage(err, '删除失败'), icon: 'none' })
+    } finally {
+      this.writingRoom = false
+    }
   },
 
   // ========== 房间号 ==========
 
   onShowQR: function () {
+    if (this.data.showQR || this.data.room.status !== 'playing' || this.writingRoom) return
     var code = this.data.room.name || ''
     var rows = []
     try {
@@ -545,18 +492,24 @@ Page({
 
     this.setData({ qrLoading: true, qrError: '' })
     api.getRoomQRCode(this.data.roomId).then(function (result) {
+      if (that.unloaded) return
       that.setData({
         qrImageUrl: result.tempFileURL || result.fileID || '',
         qrLoading: false,
         qrError: result.tempFileURL || result.fileID ? '' : '小程序码暂不可用'
       })
     }).catch(function (err) {
+      if (that.unloaded) return
       console.error('load official qrcode failed', err)
       that.setData({
         qrLoading: false,
         qrError: api.getErrorMessage(err, '小程序码暂不可用')
       })
     })
+  },
+
+  onQRCodeError() {
+    this.setData({ qrImageUrl: '', qrLoading: false, qrError: '小程序码加载失败，请用下方房间号进入' })
   },
 
   onCloseQR: function () {
@@ -583,50 +536,60 @@ Page({
 
   // ========== 结算 ==========
 
-  onSettlement: function () {
-    var players = this.data.room.players
-    if (players.length < 2) {
+  async onSettlement() {
+    const { room, showSettlement } = this.data
+    if (this.writingRoom || showSettlement || room.status !== 'playing') return
+    if (room.players.length < 2) {
       wx.showToast({ title: '至少需要2名玩家', icon: 'none' })
       return
     }
-    var that = this
-    wx.showLoading({ title: '结算中' })
-    api.getSettlement(this.data.roomId).then(function (settlementList) {
-      wx.hideLoading()
-      that.setData({
-        showSettlement: true,
-        settlementList: settlementList
-      })
-    }).catch(function (err) {
-      wx.hideLoading()
-      wx.showToast({ title: api.getErrorMessage(err, '结算失败'), icon: 'none' })
-    })
-  },
-
-  onCloseSettlement: function () {
-    this.setData({ showSettlement: false })
-  },
-
-  onConfirmEndRoom: function () {
-    var that = this
-    wx.showModal({
-      title: '结束房间',
-      content: '确定结束当前房间？',
-      success: function (res) {
-        if (res.confirm) {
-          wx.showLoading({ title: '结束中' })
-          api.finishRoom(that.data.roomId).then(function (result) {
-            wx.hideLoading()
-            storage.saveRoom(result.room)
-            if (result.game) storage.saveGame(result.game)
-            wx.showToast({ title: '已结束', icon: 'success' })
-            setTimeout(function () { wx.reLaunch({ url: '/pages/index/index' }) }, 1500)
-          }).catch(function (err) {
-            wx.hideLoading()
-            wx.showToast({ title: api.getErrorMessage(err, '结束失败'), icon: 'none' })
-          })
-        }
+    this.writingRoom = true
+    try {
+      const snapshot = await interaction.withLoading('结算中', () => api.getSettlementPreview(room.id))
+      if (this.unloaded || this.data.room.status !== 'playing') return
+      const revision = snapshot.revision === undefined ? (room.revision || 0) : snapshot.revision
+      if (revision < this.data.room.revision) {
+        wx.showToast({ title: '房间已更新，请重新结算', icon: 'none' })
+        return
       }
-    })
+      if (!Array.isArray(snapshot.settlementList)) throw new Error('invalid_settlement')
+      this.settlementRevision = revision
+      const settlementList = Array.from(snapshot.settlementList, (entry, index) => ({
+        id: index, from: entry.from, to: entry.to, amount: entry.amount
+      }))
+      this.setData({ settlementList, showSettlement: true })
+    } catch (err) {
+      wx.showToast({ title: api.getErrorMessage(err, '结算失败'), icon: 'none' })
+    } finally {
+      this.writingRoom = false
+    }
+  },
+
+  onCloseSettlement() {
+    if (!this.writingRoom) this.setData({ showSettlement: false })
+  },
+
+  async onConfirmEndRoom() {
+    if (this.writingRoom || !this.data.showSettlement || this.data.room.status !== 'playing') return
+    this.writingRoom = true
+    try {
+      const answer = await wx.showModal({ title: '结束房间', content: '确定结束当前房间？' })
+      if (!answer.confirm || this.unloaded || !this.data.showSettlement) return
+      const result = await interaction.withLoading('结束中', () =>
+        api.finishRoom(this.data.roomId, this.settlementRevision))
+      if (this.unloaded) return
+      this.applyRemoteRoom(result.room)
+      wx.showToast({ title: '已结束', icon: 'success' })
+      this.backTimer = setTimeout(() => this.onLeaveRoom(), 1500)
+    } catch (err) {
+      if (this.unloaded) return
+      if (err.code === 'room_changed' || err.code === 'room_finished') {
+        this.setData({ showSettlement: false })
+        await this.pollRoom()
+      }
+      wx.showToast({ title: api.getErrorMessage(err, '结束失败'), icon: 'none' })
+    } finally {
+      this.writingRoom = false
+    }
   }
 })

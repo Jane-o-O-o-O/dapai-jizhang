@@ -83,7 +83,7 @@ page {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 120rpx;
+  min-width: 120rpx;
   flex-shrink: 0;
 }
 
@@ -303,6 +303,7 @@ page {
 .round-bubble {
   position: relative;
   width: 520rpx;
+  min-width: 0;
   min-height: 66rpx;
   box-sizing: border-box;
   background: var(--bg-card);
@@ -344,6 +345,7 @@ page {
 
 .round-target {
   width: 196rpx;
+  min-width: 0;
   font-size: 28rpx;
   font-weight: 700;
   color: var(--cream);
@@ -354,6 +356,7 @@ page {
 }
 
 .round-amount {
+  flex-shrink: 0;
   margin-left: auto;
   min-width: 72rpx;
   font-size: 34rpx;
@@ -364,18 +367,13 @@ page {
 }
 
 .round-delete {
-  width: 36rpx;
-  height: 36rpx;
+  width: 76rpx;
+  height: 76rpx;
   color: var(--text-dim);
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.round-delete-icon {
-  font-size: 28rpx;
-  line-height: 1;
 }
 
 .empty-rounds {
@@ -413,6 +411,10 @@ page {
 }
 
 button.bottom-btn {
+  display: flex;
+  width: auto;
+  min-width: 0;
+  padding: 26rpx 0;
   margin: 0;
   border: 0;
   border-radius: 0;
@@ -429,19 +431,45 @@ button.bottom-btn::after {
 }
 
 .bottom-icon {
-  width: 50rpx;
-  height: 50rpx;
-  margin-bottom: 8rpx;
-  display: block;
+  position: relative;
+  width: 36rpx;
+  height: 36rpx;
+  margin: 7rpx 0 15rpx;
+  color: var(--gold);
 }
 
-.btn-qr .bottom-icon { color: var(--gold); }
-.btn-share .bottom-icon { color: var(--gold-bright); }
-.btn-end .bottom-icon { color: var(--text-dim); }
+.icon-qr::before {
+  content: '';
+  position: absolute;
+  width: 14rpx;
+  height: 14rpx;
+  background: currentColor;
+  box-shadow: 22rpx 0 currentColor, 0 22rpx currentColor, 22rpx 22rpx currentColor;
+}
+
+.icon-share {
+  color: var(--gold-bright);
+  border: 3rpx solid currentColor;
+  border-top: 0;
+  border-radius: 4rpx;
+}
+
+.icon-share::before {
+  content: '↑';
+  display: block;
+  font-size: 40rpx;
+  line-height: 20rpx;
+}
+
+.icon-end {
+  border: 3rpx solid var(--text-dim);
+  border-radius: 6rpx;
+}
 
 .bottom-text {
   font-size: 30rpx;
   letter-spacing: 1rpx;
+  line-height: 1.2;
 }
 
 .btn-score .bottom-text { color: var(--gold-bright); font-weight: 600; }
@@ -449,10 +477,10 @@ button.bottom-btn::after {
 .btn-share .bottom-text { color: var(--gold-bright); }
 .btn-end .bottom-text { color: var(--text-dim); }
 
-.transfer-mask {
-  align-items: flex-start;
-  padding-top: 0;
-  box-sizing: border-box;
+.finished-bar {
+  justify-content: center;
+  color: var(--gold-bright);
+  padding: 32rpx 0 calc(32rpx + env(safe-area-inset-bottom));
 }
 
 .transfer-modal {
@@ -462,7 +490,21 @@ button.bottom-btn::after {
   padding: 48rpx 44rpx 44rpx;
   box-sizing: border-box;
   box-shadow: 0 12rpx 48rpx rgba(0,0,0,0.18);
-  transform: translateY(-120rpx);
+}
+
+.keyboard-open .transfer-modal {
+  padding: 20rpx 36rpx;
+}
+
+.keyboard-open .native-score-avatar {
+  width: 80rpx;
+  height: 80rpx;
+}
+
+.keyboard-open .transfer-title,
+.keyboard-open .transfer-target,
+.keyboard-open .native-score-field {
+  margin-bottom: 16rpx;
 }
 
 .container.dark .transfer-modal {
@@ -521,10 +563,6 @@ button.bottom-btn::after {
   font-weight: 600;
   color: var(--cream);
   font-variant-numeric: tabular-nums;
-}
-
-.native-score-placeholder {
-  color: var(--text-dim);
 }
 
 .native-score-actions {
@@ -656,7 +694,7 @@ button.bottom-btn::after {
   background: #111;
 }
 
-.profile-avatar-upload {
+.profile-avatar-row .profile-avatar-upload {
   width: 112rpx;
   height: 112rpx;
   margin: 0;
@@ -693,13 +731,6 @@ button.bottom-btn::after {
   font-size: 42rpx;
   line-height: 1;
   color: var(--gold-dim);
-}
-
-.profile-hint {
-  display: block;
-  margin-top: 20rpx;
-  font-size: 24rpx;
-  color: var(--text-dim);
 }
 
 .input-placeholder {
@@ -758,6 +789,8 @@ button.bottom-btn::after {
 }
 
 .settlement-from {
+  max-width: 35%;
+  word-break: break-all;
   font-size: 28rpx;
   color: var(--cream);
   font-weight: 600;
@@ -770,6 +803,8 @@ button.bottom-btn::after {
 }
 
 .settlement-to {
+  min-width: 0;
+  word-break: break-all;
   font-size: 28rpx;
   color: var(--cream);
   font-weight: 600;
@@ -777,6 +812,7 @@ button.bottom-btn::after {
 }
 
 .settlement-amount {
+  flex-shrink: 0;
   font-size: 32rpx;
   font-weight: 700;
   color: var(--gold-bright);
@@ -904,8 +940,9 @@ button.bottom-btn::after {
   margin-top: 24rpx;
 }
 
-.qr-action {
+.qr-actions .qr-action {
   flex: 1;
+  min-width: 0;
   height: 76rpx;
   margin: 0;
   padding: 0;

@@ -152,21 +152,17 @@ function listRooms(status) {
   })
 }
 
-function addPlayer(roomId, player) {
-  return request('addPlayer', {
-    roomId: roomId,
-    player: player || {}
-  }).then(function (data) {
-    return data.room
-  })
+function addPlayer(roomId) {
+  return request('addPlayer', { roomId })
 }
 
-function addRound(roomId, sourceId, targetId, amount) {
+function addRound(roomId, sourceId, targetId, amount, requestId) {
   return request('addRound', {
     roomId: roomId,
     sourceId: sourceId,
     targetId: targetId,
-    amount: amount
+    amount: amount,
+    requestId
   }).then(function (data) {
     return data.room
   })
@@ -181,14 +177,18 @@ function deleteRound(roomId, roundId) {
   })
 }
 
+function getSettlementPreview(roomId) {
+  return request('getSettlement', { roomId })
+}
+
 function getSettlement(roomId) {
-  return request('getSettlement', { roomId: roomId }).then(function (data) {
+  return getSettlementPreview(roomId).then(function (data) {
     return data.settlementList || []
   })
 }
 
-function finishRoom(roomId) {
-  return request('finishRoom', { roomId: roomId }).then(function (data) {
+function finishRoom(roomId, revision) {
+  return request('finishRoom', { roomId, revision }).then(function (data) {
     return {
       room: data.room,
       game: data.game
@@ -220,6 +220,7 @@ module.exports = {
   addPlayer: addPlayer,
   addRound: addRound,
   deleteRound: deleteRound,
+  getSettlementPreview,
   getSettlement: getSettlement,
   finishRoom: finishRoom,
   getRoomQRCode: getRoomQRCode

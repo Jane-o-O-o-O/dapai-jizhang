@@ -1,4 +1,5 @@
 <view class="container{{theme === 'dark' ? ' dark' : ''}}">
+  <block wx:if="{{room.id}}">
   <!-- 房间名 -->
   <view class="room-header">
     <text class="room-label">房间号：</text>
@@ -10,7 +11,7 @@
     <view class="player-list">
       <view class="player-card" wx:for="{{room.players}}" wx:key="id" bindtap="onTapPlayer" data-id="{{item.id}}" data-index="{{index}}">
         <view class="player-avatar-wrap">
-          <image wx:if="{{item.avatarUrl}}" class="player-avatar" src="{{item.avatarUrl}}" mode="aspectFill" binderror="onPlayerAvatarError" data-index="{{index}}" />
+          <image wx:if="{{item.avatarUrl}}" class="player-avatar" src="{{item.avatarUrl}}" mode="aspectFill" binderror="onPlayerAvatarError" data-id="{{item.id}}" data-index="{{index}}" />
           <view wx:else class="player-avatar player-avatar-default">
             <text class="player-avatar-char">{{item.initial}}</text>
           </view>
@@ -47,11 +48,11 @@
           <view class="round-bubble">
             <text class="round-direction">向</text>
             <text class="round-target">{{round.targetName}}</text>
-            <text class="round-action">转账</text>
+            <text class="round-action">转出</text>
             <text class="round-amount">{{round.amount}}</text>
           </view>
-          <view class="round-delete" catchtap="onDeleteRound" data-id="{{round.id}}">
-            <svg style="width:28rpx;height:28rpx;" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <view wx:if="{{room.status === 'playing'}}" class="round-delete" aria-label="删除记录" catchtap="onDeleteRound" data-id="{{round.id}}">
+            <text class="modal-close-icon">×</text>
           </view>
         </view>
       </view>
@@ -63,53 +64,61 @@
   </view>
 
   <!-- 底部操作栏 -->
-  <view class="bottom-bar">
+  <view class="bottom-bar" wx:if="{{room.status === 'playing'}}">
     <view class="bottom-btn btn-qr" bindtap="onShowQR">
-      <svg class="bottom-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="3" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="3" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="14" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="14" width="3" height="3" fill="currentColor"/><rect x="18" y="18" width="3" height="3" fill="currentColor"/><rect x="14" y="18" width="3" height="3" fill="currentColor"/><rect x="18" y="14" width="3" height="3" fill="currentColor"/></svg>
+      <view class="bottom-icon icon-qr"></view>
       <text class="bottom-text">二维码</text>
     </view>
-    <button class="bottom-btn btn-share" open-type="share">
-      <svg class="bottom-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8.7 10.7L15.3 6.3M8.7 13.3L15.3 17.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <button class="bottom-btn btn-share" size="mini" open-type="share">
+      <view class="bottom-icon icon-share"></view>
       <text class="bottom-text">分享</text>
     </button>
     <view class="bottom-btn btn-end" bindtap="onSettlement">
-      <svg class="bottom-icon" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+      <view class="bottom-icon icon-end"></view>
       <text class="bottom-text">结算</text>
     </view>
   </view>
-</view>
+  <view class="bottom-bar finished-bar" wx:else bindtap="onLeaveRoom">
+    <text class="bottom-text">房间已结束，返回首页</text>
+  </view>
+  </block>
 
 <!-- 受邀进入资料弹窗 -->
-<view class="modal-mask" wx:if="{{showProfileModal}}">
-  <view class="modal-content profile-modal" catchtap>
+<view class="modal-mask {{keyboardHeight ? 'keyboard-open' : ''}}" style="padding-bottom: {{keyboardHeight}}px" wx:if="{{showProfileModal}}">
+  <form class="modal-content profile-modal" bindsubmit="onSaveInvitedProfile" catchtap="stopTap">
     <view class="modal-header">
-      <text class="modal-title">完善个人信息</text>
+      <text class="modal-title">完善微信资料</text>
     </view>
     <view class="modal-body">
       <view class="form-item">
         <text class="form-label">头像</text>
-        <button class="profile-avatar-upload" open-type="chooseAvatar" bindchooseavatar="onChooseProfileAvatar">
-          <image wx:if="{{profileAvatarUrl}}" class="profile-avatar-preview" src="{{profileAvatarUrl}}" mode="aspectFill" />
-          <view wx:else class="profile-avatar-placeholder">
-            <text class="profile-avatar-plus">+</text>
-          </view>
-        </button>
+        <view class="profile-avatar-row">
+          <button class="profile-avatar-upload" size="mini" open-type="chooseAvatar" bindchooseavatar="onChooseProfileAvatar" aria-label="选择微信头像">
+            <image wx:if="{{profileAvatarUrl}}" class="profile-avatar-preview" src="{{profileAvatarUrl}}" mode="aspectFill" />
+            <view wx:else class="profile-avatar-placeholder">
+              <text class="profile-avatar-plus">+</text>
+            </view>
+          </button>
+          <text wx:if="{{profileAvatarUrl}}" class="profile-avatar-remove" bindtap="onRemoveProfileAvatar">移除头像</text>
+        </view>
       </view>
       <view class="form-item">
         <text class="form-label">昵称</text>
-        <input class="input" type="nickname" placeholder="请输入昵称" placeholder-class="input-placeholder" value="{{profileNickname}}" bindinput="onProfileNicknameInput" maxlength="12" />
+        <input class="input player-name-input" name="nickname" type="nickname" placeholder="请输入昵称" placeholder-class="input-placeholder" value="{{profileNickname}}" focus="{{true}}" maxlength="12"
+          bindinput="onNicknameInput" bindblur="onNicknameInput" confirm-type="done" bindconfirm="onSaveInvitedProfile"
+          adjust-position="{{false}}" hold-keyboard bindkeyboardheightchange="onKeyboardHeightChange" />
       </view>
-      <text class="profile-hint">完善后会自动加入当前房间</text>
     </view>
     <view class="modal-footer">
-      <view class="modal-btn modal-btn-confirm" bindtap="onSaveInvitedProfile">保存并进入</view>
+      <view class="modal-btn modal-btn-cancel" bindtap="onLeaveRoom">返回首页</view>
+      <button class="modal-btn modal-btn-confirm" size="mini" form-type="submit" bindtap="onSaveTap">保存并进入</button>
     </view>
-  </view>
+  </form>
 </view>
 
 <!-- 转账输入弹窗 -->
-<view class="modal-mask transfer-mask" wx:if="{{showNumpad}}" bindtap="onCloseNumpad">
-  <view class="transfer-modal" catchtap style="height: 606rpx; display: block; box-sizing: border-box">
+<view class="modal-mask {{keyboardHeight ? 'keyboard-open' : ''}}" style="padding-bottom: {{keyboardHeight}}px" wx:if="{{showNumpad}}" bindtap="onCloseNumpad">
+  <view class="transfer-modal" catchtap="stopTap">
     <text class="transfer-title">记账</text>
     <view class="native-score-avatar-wrap">
       <image wx:if="{{scoringPlayer.avatarUrl}}" class="player-avatar native-score-avatar" src="{{scoringPlayer.avatarUrl}}" mode="aspectFill" binderror="onScoringAvatarError" />
@@ -124,13 +133,14 @@
         type="digit"
         value="{{scoreInput}}"
         focus="{{showNumpad}}"
-        cursor-spacing="28"
+        adjust-position="{{false}}"
+        hold-keyboard
+        bindkeyboardheightchange="onKeyboardHeightChange"
         confirm-type="done"
-        placeholder="请输入金额"
-        placeholder-class="native-score-placeholder"
+        aria-label="积分"
         bindinput="onScoreInput"
         bindconfirm="onConfirmScore"
-        maxlength="6"
+        maxlength="-1"
       />
     </view>
     <view class="native-score-actions">
@@ -142,15 +152,15 @@
 
 <!-- 房间号弹窗 -->
 <view class="modal-mask" wx:if="{{showQR}}" bindtap="onCloseQR">
-  <view class="modal-content qr-modal" catchtap>
+  <view class="modal-content qr-modal" catchtap="stopTap">
     <view class="modal-header">
       <text class="modal-title">房间信息</text>
       <view class="modal-close" bindtap="onCloseQR">
-        <svg style="width:28rpx;height:28rpx;display:block;" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <text class="modal-close-icon">×</text>
       </view>
     </view>
     <view class="qr-body">
-      <image class="qr-image" wx:if="{{qrImageUrl}}" src="{{qrImageUrl}}" mode="aspectFit" show-menu-by-longpress />
+      <image class="qr-image" binderror="onQRCodeError" wx:if="{{qrImageUrl}}" src="{{qrImageUrl}}" mode="aspectFit" show-menu-by-longpress />
       <view class="qr-loading" wx:elif="{{qrLoading}}">
         <text class="qr-loading-text">小程序码生成中</text>
       </view>
@@ -166,7 +176,7 @@
       <text class="qr-hint">{{qrImageUrl ? '微信扫一扫可直接进入房间' : '可在小程序内扫码或复制房间号进入'}}</text>
       <text class="qr-error" wx:if="{{qrError}}">{{qrError}}</text>
       <view class="qr-actions">
-        <button class="qr-action qr-action-primary" open-type="share">分享房间</button>
+        <button class="qr-action qr-action-primary" size="mini" open-type="share">分享房间</button>
         <view class="qr-action qr-action-secondary" bindtap="onCopyRoomName"><text>复制房间号</text></view>
       </view>
     </view>
@@ -175,16 +185,16 @@
 
 <!-- 结算弹窗 -->
 <view class="modal-mask" wx:if="{{showSettlement}}" bindtap="onCloseSettlement">
-  <view class="modal-content" catchtap>
+  <view class="modal-content" catchtap="stopTap">
     <view class="modal-header">
       <text class="modal-title">结算清单</text>
       <view class="modal-close" bindtap="onCloseSettlement">
-        <svg style="width:28rpx;height:28rpx;display:block;" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M18 6L6 18M6 6l12 12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <text class="modal-close-icon">×</text>
       </view>
     </view>
     <view class="modal-body">
       <view class="settlement-list" wx:if="{{settlementList.length > 0}}">
-        <view class="settlement-item" wx:for="{{settlementList}}" wx:key="index">
+        <view class="settlement-item" wx:for="{{settlementList}}" wx:key="id">
           <text class="settlement-from">{{item.from}}</text>
           <text class="settlement-arrow">→</text>
           <text class="settlement-to">{{item.to}}</text>
@@ -200,4 +210,5 @@
       <view class="modal-btn modal-btn-confirm" bindtap="onConfirmEndRoom">结束房间</view>
     </view>
   </view>
+</view>
 </view>

@@ -54,9 +54,9 @@
       <view class="theme-toggle" bindtap="onToggleTheme">
         <text class="toggle-text">{{theme === 'light' ? '深色' : '浅色'}}</text>
       </view>
-      <view class="edit-btn" bindtap="onEditProfile">
+      <button class="edit-btn" size="mini" bindtap="onEditProfile">
         <text class="edit-text">编辑</text>
-      </view>
+      </button>
     </view>
 
     <view class="stats-row">
@@ -84,7 +84,7 @@
   <!-- 操作按钮 -->
   <view class="action-buttons">
     <view class="action-btn action-create card-anim anim-d2" bindtap="onCreateRoom" style="height: 100rpx; display: flex; box-sizing: border-box">
-      <text class="action-text" style="width: 135rpx; height: 39rpx; display: block; box-sizing: border-box">创建房间</text>
+      <text class="action-text">创建房间</text>
     </view>
     <view class="action-btn action-scan card-anim anim-d3" bindtap="onOpenJoinModal" style="height: 100rpx; display: flex; box-sizing: border-box">
       <text class="action-text">加入房间</text>
@@ -105,8 +105,8 @@
   </view>
 
   <!-- 加入房间弹窗 -->
-  <view class="modal-mask" wx:if="{{showJoinModal}}" bindtap="onCloseJoinModal">
-    <view class="modal-content join-modal" catchtap>
+  <view class="modal-mask" wx:if="{{showJoinModal}}" style="padding-bottom: {{keyboardHeight}}px" bindtap="onCloseJoinModal">
+    <view class="modal-content join-modal" catchtap="stopTap">
       <view class="modal-header">
         <text class="modal-title">加入房间</text>
         <text class="modal-close" bindtap="onCloseJoinModal">
@@ -120,7 +120,9 @@
         <view class="join-divider">
           <text class="join-divider-text">或输入房间码</text>
         </view>
-        <input class="input join-input" placeholder="请输入房间码" placeholder-class="input-placeholder" value="{{joinRoomCode}}" bindinput="onJoinRoomInput" maxlength="12" confirm-type="join" bindconfirm="onJoinByCode" />
+        <input class="input join-input" placeholder="请输入房间码" placeholder-class="input-placeholder"
+          value="{{joinRoomCode}}" bindinput="onJoinRoomInput" maxlength="32" confirm-type="go" bindconfirm="onJoinByCode"
+          focus="{{showJoinModal}}" adjust-position="{{false}}" hold-keyboard bindkeyboardheightchange="onKeyboardHeightChange" />
       </view>
       <view class="modal-footer">
         <view class="modal-btn modal-btn-cancel" bindtap="onCloseJoinModal">取消</view>
@@ -130,8 +132,8 @@
   </view>
 
   <!-- 编辑资料弹窗 -->
-  <view class="modal-mask" wx:if="{{showEditModal}}" bindtap="onCloseModal">
-    <view class="modal-content edit-profile-modal" catchtap>
+  <view class="modal-mask {{keyboardHeight ? 'keyboard-open' : ''}}" wx:if="{{showEditModal}}" style="padding-bottom: {{keyboardHeight}}px" bindtap="onCloseModal">
+    <form class="modal-content profile-modal edit-profile-modal" bindsubmit="onSaveProfile" catchtap="stopTap">
       <view class="modal-header">
         <text class="modal-title">编辑个人信息</text>
         <text class="modal-close" bindtap="onCloseModal">
@@ -141,22 +143,29 @@
       <view class="modal-body">
         <view class="form-item">
           <text class="form-label">头像</text>
-          <button class="avatar-upload" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar">
-            <image wx:if="{{editAvatarUrl}}" class="upload-preview" src="{{editAvatarUrl}}" mode="aspectFill" />
-            <view wx:else class="upload-placeholder">
-              <text class="upload-icon-text">◉</text>
-            </view>
-          </button>
+          <view class="profile-avatar-row">
+            <button class="avatar-upload" size="mini" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar" aria-label="选择微信头像">
+              <image wx:if="{{editAvatarUrl}}" class="upload-preview" src="{{editAvatarUrl}}" mode="aspectFill" />
+              <view wx:else class="upload-placeholder">
+                <text class="upload-icon-text">◉</text>
+              </view>
+            </button>
+            <text wx:if="{{editAvatarUrl}}" class="profile-avatar-remove" bindtap="onRemoveAvatar">移除头像</text>
+          </view>
         </view>
         <view class="form-item">
           <text class="form-label">昵称</text>
-          <input class="input" type="nickname" placeholder="请输入昵称" placeholder-class="input-placeholder" value="{{editNickname}}" bindinput="onNicknameInput" maxlength="12" />
+          <input class="input" name="nickname" type="nickname" placeholder="请输入昵称"
+            placeholder-class="input-placeholder" value="{{editNickname}}" maxlength="12"
+            focus="{{focusNickname}}" bindinput="onNicknameInput" bindblur="onNicknameBlur"
+            confirm-type="done" bindconfirm="onSaveProfile" adjust-position="{{false}}" hold-keyboard bindkeyboardheightchange="onKeyboardHeightChange"
+            selection-start="{{focusNickname ? 0 : -1}}" selection-end="{{focusNickname ? editNickname.length : -1}}" />
         </view>
       </view>
       <view class="modal-footer">
         <view class="modal-btn modal-btn-cancel" bindtap="onCloseModal">取消</view>
-        <view class="modal-btn modal-btn-confirm" bindtap="onSaveProfile">保存</view>
+        <button class="modal-btn modal-btn-confirm" size="mini" form-type="submit" bindtap="onSaveTap">保存</button>
       </view>
-    </view>
+    </form>
   </view>
 </view>

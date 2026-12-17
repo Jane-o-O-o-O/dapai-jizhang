@@ -95,17 +95,27 @@ page {
   }
 }
 
-/* ========== 主题切换按钮 ========== */
-
-.theme-toggle {
-  padding: 12rpx 24rpx;
-  border-radius: 8rpx;
-  background: var(--bg-card);
-  border: 1rpx solid var(--border);
+/* 统一两种控件的尺寸，避免原生按钮的默认宽度挤压昵称。 */
+.profile-header .theme-toggle,
+.profile-header .edit-btn {
   display: flex;
+  flex: 0 0 100rpx;
+  width: 100rpx;
+  min-width: 0;
+  height: 60rpx;
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+  border-radius: 8rpx;
+}
+
+.profile-header .theme-toggle {
+  background: var(--bg-card);
+  border: 1rpx solid var(--border);
   margin-right: 16rpx;
 }
 
@@ -215,6 +225,7 @@ page {
 
 .avatar-wrap {
   position: relative;
+  flex-shrink: 0;
   margin-right: 28rpx;
   padding: 4rpx;
   border-radius: 50%;
@@ -248,15 +259,12 @@ page {
 
 .profile-info {
   flex: 1;
-  display: flex;
-  flex-direction: column;
+  min-width: 0;
+  margin-right: 16rpx;
 }
 
 .edit-btn {
-  padding: 12rpx 24rpx;
   background: linear-gradient(135deg, var(--gold) 0%, #8b6914 100%);
-  border-radius: 8rpx;
-  flex-shrink: 0;
 }
 
 .edit-text {
@@ -270,11 +278,14 @@ page {
 }
 
 .nickname {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-size: 38rpx;
   font-weight: 700;
   color: var(--cream);
   letter-spacing: 2rpx;
-  margin-bottom: 8rpx;
 }
 
 .nickname-placeholder {
@@ -523,7 +534,7 @@ page {
   letter-spacing: 1rpx;
 }
 
-.join-input {
+.modal-body .join-input {
   box-sizing: border-box;
   height: 92rpx;
   padding: 0 24rpx;
@@ -535,7 +546,7 @@ page {
 /* ========== 编辑弹窗 ========== */
 
 .edit-profile-modal {
-  min-height: 520rpx;
+  display: block;
 }
 
 .edit-profile-modal .modal-body {
@@ -558,23 +569,28 @@ page {
   box-sizing: border-box;
 }
 
-.edit-profile-modal .avatar-upload,
-.edit-profile-modal .upload-preview,
-.edit-profile-modal .upload-placeholder {
+.edit-profile-modal .profile-avatar-row .avatar-upload {
   width: 200rpx;
   height: 200rpx;
-  min-width: 200rpx;
-  min-height: 200rpx;
-  max-width: 200rpx;
-  max-height: 200rpx;
-  aspect-ratio: 1 / 1;
-  border-radius: 50%;
   box-sizing: border-box;
   flex-shrink: 0;
 }
 
 .edit-profile-modal .upload-preview {
   object-fit: cover;
+}
+
+.keyboard-open .edit-profile-modal .modal-body {
+  padding: 18rpx 32rpx;
+}
+
+.keyboard-open .edit-profile-modal .form-item:first-child {
+  margin-bottom: 16rpx;
+}
+
+.keyboard-open .edit-profile-modal .avatar-upload {
+  width: 112rpx;
+  height: 112rpx;
 }
 
 .modal-mask {
@@ -672,7 +688,7 @@ page {
   color: #444;
 }
 
-.avatar-upload {
+.profile-avatar-row .avatar-upload {
   width: 120rpx;
   height: 120rpx;
   border-radius: 50%;

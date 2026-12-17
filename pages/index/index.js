@@ -1,9 +1,9 @@
 const storage = require('../../utils/storage')
 const api = require('../../utils/api')
 const roomEntry = require('../../utils/room-entry')
+const interaction = require('../../utils/interaction')
 
 Page({
-  pendingJoinAction: null,
 
   data: {
     theme: 'light',
@@ -12,42 +12,52 @@ Page({
     activeRooms: [],
     showEditModal: false,
     showJoinModal: false,
+    keyboardHeight: 0,
     joinRoomCode: '',
     editNickname: '',
-    editAvatarUrl: ''
+    editAvatarUrl: '',
+    focusNickname: false
+  },
+
+  onLoad(options) {
+    if (options.create === '1') {
+      this.createAfterSave = true
+      this.editProfile({})
+    }
   },
 
   onShow: function () {
+    this.navigating = false
+    interaction.listenForEscape(this)
     var theme = wx.getStorageSync('poker_theme') || 'light'
     this.setData({ theme: theme })
     this.setNavBar(theme)
-    this.cleanupJinjinRoomsOnce()
-    // 检查并自动结算超过12小时未更新的房间
-    var autoFinished = storage.checkAutoFinishRooms()
-    if (autoFinished.length > 0) {
-      wx.showToast({
-        title: autoFinished.length + '个房间已自动结算',
-        icon: 'none',
-        duration: 2000
-      })
+    const autoFinished = storage.checkAutoFinishRooms()
+    if (autoFinished.length) {
+      wx.showToast({ title: autoFinished.length + '个房间已自动结算', icon: 'none' })
     }
     this.loadData()
   },
 
-  cleanupJinjinRoomsOnce: function () {
-    var cleanupKey = 'poker_cleanup_jinjin_rooms_20260520'
-    if (wx.getStorageSync(cleanupKey)) return
-
-    var removed = storage.clearPlayingRoomsByPlayer('金金')
-    wx.setStorageSync(cleanupKey, true)
-    if (removed.length > 0) {
-      wx.showToast({
-        title: '已清空金金的未结算房间',
-        icon: 'none',
-        duration: 2000
-      })
-    }
+  onHide: function () {
+    interaction.stopListening(this)
+    this.loadingHome = null
   },
+
+  onUnload() {
+    this.onHide()
+    clearTimeout(this.submitTimer)
+    this.unloaded = true
+  },
+
+  onKeyboardHeightChange: interaction.onKeyboardHeightChange,
+
+  onEscape() {
+    if (this.data.showEditModal) this.onCloseModal()
+    if (this.data.showJoinModal) this.onCloseJoinModal()
+  },
+
+  stopTap() {},
 
   setNavBar: function (theme) {
     if (theme === 'dark') {
@@ -70,276 +80,218 @@ Page({
     this.setNavBar(next)
   },
 
-  loadData: function () {
-    var profile = storage.getUserProfile()
-    var userStats = storage.getUserStats()
-    var rooms = storage.getRooms()
-    var activeRooms = []
-    for (var i = 0; i < rooms.length; i++) {
-      if (rooms[i].status === 'playing') {
-        activeRooms.push(rooms[i])
+  async loadData() {
+    const cached = storage.getUserProfile()
+    const playing = storage.getRooms().filter(room => room.status === 'playing')
+    const cachedRooms = playing.filter(room => room.players.some(p => p.openid && p.openid === cached.openid))
+    this.setData({ profile: cached, userStats: storage.getUserStats(), activeRooms: cachedRooms.slice(0, 2) })
+
+    const request = api.getMyProfile()
+    this.loadingHome = request
+    try {
+      const profile = await request
+      if (this.loadingHome !== request) return
+      const current = profile || { openid: '', nickname: '', avatarUrl: '' }
+      storage.saveUserProfile(current)
+      this.setData({ profile: current, userStats: storage.getUserStats() })
+      const rooms = profile ? await api.listRooms('playing') : []
+      if (this.loadingHome !== request) return
+      const mine = rooms.filter(room => room.players.some(player => player.openid === current.openid))
+      this.setData({ activeRooms: mine.slice(0, 2) })
+      // 离线时其他成员可能已结算。只补查本机仍标为进行中的房间，保留已删除历史。
+      const missing = playing.filter(room => room.players.some(p => p.openid && p.openid === current.openid)
+        && !mine.some(active => active.id === room.id))
+      for (const summary of missing) {
+        if (this.loadingHome !== request) return
+        try {
+          const room = await api.getRoom(summary.id)
+          if (this.loadingHome !== request) return
+          if (room.status === 'finished' && room.players.some(p => p.openid === current.openid)) {
+            storage.archiveRoom(room)
+            this.setData({ userStats: storage.getUserStats() })
+          }
+        } catch (err) {
+          console.error('refresh cached room failed', err)
+        }
       }
-      if (activeRooms.length >= 2) break
+    } catch (err) {
+      console.error('load cloud profile or rooms failed', err)
     }
-    this.setData({ profile: profile, userStats: userStats, activeRooms: activeRooms })
   },
 
-  onCreateRoom: function () {
-    var profile = storage.getUserProfile()
-    if (!profile.nickname) {
-      wx.showToast({ title: '请先设置昵称', icon: 'none' })
-      return
-    }
-    if (!profile.avatarUrl) {
-      wx.showToast({ title: '请先添加头像', icon: 'none' })
-      this.setData({
-        showEditModal: true,
-        editNickname: profile.nickname,
-        editAvatarUrl: ''
-      })
-      return
-    }
-    wx.showLoading({ title: '创建中' })
-    api.saveMyProfile({
-      nickname: profile.nickname,
-      avatarUrl: profile.avatarUrl
-    }).then(function () {
-      return api.createRoom({
-        name: profile.nickname,
-        nickname: profile.nickname,
-        avatarUrl: profile.avatarUrl
-      })
-    }).then(function (room) {
-      wx.hideLoading()
+  async onCreateRoom() {
+    if (this.creating || this.navigating || this.data.showEditModal) return
+    this.creating = true
+    try {
+      const room = await interaction.withLoading('创建中', () => api.createRoom(this.data.profile))
+      if (this.unloaded) return
       storage.saveRoom(room)
-      wx.redirectTo({ url: '/pages/room/room?id=' + room.id })
-    }).catch(function (err) {
-      wx.hideLoading()
-      console.error('create room failed', err)
-      wx.showModal({
-        title: api.getErrorMessage(err, '创建失败'),
-        content: api.getErrorDetail(err),
-        showCancel: false
-      })
-    })
+      this.openRoom({ roomId: room.id })
+    } catch (err) {
+      if (err.code === 'profile_required') {
+        this.createAfterSave = true
+        this.editProfile(err.response.profile || {})
+      } else {
+        wx.showToast({ title: api.getErrorMessage(err, '创建失败'), icon: 'none' })
+      }
+    } finally {
+      this.creating = false
+    }
   },
 
   onOpenJoinModal: function () {
+    if (this.navigating || this.data.showJoinModal || this.creating) return
     this.setData({
+      keyboardHeight: 0,
       showJoinModal: true,
       joinRoomCode: ''
     })
   },
 
   onCloseJoinModal: function () {
+    wx.hideKeyboard()
     this.setData({
+      keyboardHeight: 0,
       showJoinModal: false,
       joinRoomCode: ''
     })
   },
 
   onJoinRoomInput: function (e) {
-    var value = (e.detail.value || '').trim().toUpperCase()
+    const value = roomEntry.normalizeRoomCode(e.detail.value)
     this.setData({ joinRoomCode: value })
+    return value
   },
 
-  onJoinByCode: function () {
-    this.enterRoomByCode(this.data.joinRoomCode)
+  onJoinByCode: function (event) {
+    if (!this.data.showJoinModal) return
+    this.openRoom({ roomCode: interaction.submittedValue(event, this.data.joinRoomCode) })
   },
 
   onScanEnter: function () {
-    var that = this
+    if (this.scanning || this.navigating) return
+    this.scanning = true
+    wx.hideKeyboard()
     wx.scanCode({
       onlyFromCamera: false,
-      success: function (res) {
-        that.enterRoomByScanResult(res)
+      success: res => this.openRoom(roomEntry.getEntryFromScanResult(res)),
+      fail: err => {
+        if (!/cancel/i.test(err.errMsg || '')) wx.showToast({ title: '扫码失败，请重试', icon: 'none' })
       },
-      fail: function () {
-        wx.showToast({ title: '扫码取消', icon: 'none' })
+      complete: () => { this.scanning = false }
+    })
+  },
+
+  openRoom: function (entry) {
+    const code = roomEntry.normalizeRoomCode(entry.roomCode)
+    if (!entry.roomId && !/^[A-Z0-9]{5}$/.test(code)) {
+      wx.showToast({ title: code ? '请输入5位房间码' : '请输入房间码', icon: 'none' })
+      return
+    }
+    const query = entry.roomId ? 'id=' + encodeURIComponent(entry.roomId) : 'code=' + encodeURIComponent(code)
+    this.navigate('/pages/room/room?' + query)
+  },
+
+  navigate(url) {
+    if (this.navigating || this.unloaded) return
+    this.navigating = true
+    wx.navigateTo({
+      url,
+      success: () => {
+        if (this.data.showJoinModal) this.onCloseJoinModal()
+      },
+      fail: () => {
+        this.navigating = false
+        wx.showToast({ title: '页面打开失败，请重试', icon: 'none' })
       }
-    })
-  },
-
-  enterRoomByScanResult: function (res) {
-    var entry = roomEntry.getEntryFromScanResult(res)
-    if (entry.roomId) {
-      this.enterRoomById(entry.roomId)
-      return
-    }
-    this.enterRoomByCode(entry.roomCode)
-  },
-
-  enterRoomById: function (roomId) {
-    var value = String(roomId || '').trim()
-    var that = this
-
-    if (!value) {
-      wx.showToast({ title: '房间不存在', icon: 'none' })
-      return
-    }
-
-    this.ensureProfileBeforeJoin(function (profile) {
-      that.joinRoomById(value, profile)
-    })
-  },
-
-  joinRoomById: function (roomId, profile) {
-    var that = this
-    wx.showLoading({ title: '进入中' })
-    api.addPlayer(roomId, {
-      name: profile.nickname,
-      avatarUrl: profile.avatarUrl
-    }).then(function (room) {
-      wx.hideLoading()
-      storage.saveRoom(room)
-      that.setData({
-        showJoinModal: false,
-        joinRoomCode: ''
-      })
-      wx.navigateTo({ url: '/pages/room/room?id=' + room.id })
-    }).catch(function (err) {
-      wx.hideLoading()
-      console.error('enter room failed', err)
-      wx.showToast({ title: api.getErrorMessage(err, '进入失败'), icon: 'none' })
-    })
-  },
-
-  enterRoomByCode: function (code) {
-    var value = (code || '').trim()
-    var that = this
-
-    if (!value) {
-      wx.showToast({ title: '请输入房间码', icon: 'none' })
-      return
-    }
-
-    value = roomEntry.normalizeRoomCode(value)
-    this.ensureProfileBeforeJoin(function (profile) {
-      that.joinRoomByCode(value, profile)
-    })
-  },
-
-  joinRoomByCode: function (code, profile) {
-    var that = this
-    wx.showLoading({ title: '进入中' })
-    api.getRoomByCode(code).then(function (room) {
-      return api.addPlayer(room.id, {
-        name: profile.nickname,
-        avatarUrl: profile.avatarUrl
-      })
-    }).then(function (room) {
-      wx.hideLoading()
-      storage.saveRoom(room)
-      that.setData({
-        showJoinModal: false,
-        joinRoomCode: ''
-      })
-      wx.navigateTo({ url: '/pages/room/room?id=' + room.id })
-    }).catch(function (err) {
-      wx.hideLoading()
-      console.error('enter room failed', err)
-      wx.showToast({ title: api.getErrorMessage(err, '进入失败'), icon: 'none' })
     })
   },
 
   goHistory: function () {
-    wx.navigateTo({ url: '/pages/history/list' })
+    this.navigate('/pages/history/list')
   },
 
   onEnterRoom: function (e) {
-    var roomId = e.currentTarget.dataset.id
-    wx.navigateTo({ url: '/pages/room/room?id=' + roomId })
+    this.openRoom({ roomId: e.currentTarget.dataset.id })
   },
 
   onEditProfile: function () {
+    if (this.data.showEditModal || this.creating || this.navigating) return
+    this.editProfile(this.data.profile)
+  },
+
+  editProfile: function (profile) {
+    this.nicknameDraft = undefined
     this.setData({
       showEditModal: true,
-      editNickname: this.data.profile.nickname,
-      editAvatarUrl: this.data.profile.avatarUrl
+      keyboardHeight: 0,
+      focusNickname: true,
+      editNickname: profile.nickname || '',
+      editAvatarUrl: profile.avatarUrl || ''
     })
   },
 
   onCloseModal: function () {
-    this.pendingJoinAction = null
-    this.setData({ showEditModal: false })
+    if (this.savingProfile) return
+    clearTimeout(this.submitTimer)
+    this.createAfterSave = false
+    wx.hideKeyboard()
+    this.setData({ showEditModal: false, focusNickname: false, keyboardHeight: 0 })
   },
 
-  onNicknameInput: function (e) {
-    this.setData({ editNickname: e.detail.value })
+  onNicknameInput: interaction.onNicknameInput,
+
+  onNicknameBlur: function (e) {
+    this.onNicknameInput(e)
+    this.setData({ editNickname: e.detail.value, focusNickname: false })
+  },
+
+  onSaveTap() {
+    interaction.submitOnTap(this, this.onSaveProfile, this.data.editNickname)
   },
 
   onChooseAvatar: function (e) {
-    this.setData({ editAvatarUrl: e.detail.avatarUrl })
+    const avatarUrl = e.detail.avatarUrl
+    if (!avatarUrl || !this.data.showEditModal) return
+    this.setData({ editAvatarUrl: avatarUrl })
   },
 
-  onSaveProfile: function () {
-    var nickname = this.data.editNickname.trim()
-    var avatarUrl = this.data.editAvatarUrl
-    var pendingJoinAction = this.pendingJoinAction
+  onRemoveAvatar: function () {
+    this.setData({ editAvatarUrl: '' })
+  },
+
+  async onSaveProfile(e) {
+    clearTimeout(this.submitTimer)
+    if (this.savingProfile || !this.data.showEditModal) return
+    // 微信昵称可能由键盘直接填入，提交时以原生表单的最终值为准。
+    const nickname = interaction.submittedValue(e, '', 'nickname').trim()
+    const avatarUrl = this.data.editAvatarUrl
     if (!nickname) {
       wx.showToast({ title: '请输入昵称', icon: 'none' })
-      return
-    }
-    if (!avatarUrl) {
-      wx.showToast({ title: '请先添加头像', icon: 'none' })
+      this.setData({ focusNickname: true })
       return
     }
 
-    wx.showLoading({ title: '保存中' })
-    api.saveMyProfile({
-      nickname: nickname,
-      avatarUrl: avatarUrl
-    }).then(function (profile) {
-      wx.hideLoading()
-      storage.saveUserProfile({
-        nickname: profile.nickname,
-        avatarUrl: profile.avatarUrl
-      })
-      this.pendingJoinAction = null
-      this.setData({
-        showEditModal: false
-      })
-      this.loadData()
-      wx.showToast({ title: '保存成功', icon: 'success' })
-      if (pendingJoinAction) pendingJoinAction(profile)
-    }.bind(this)).catch(function (err) {
-      wx.hideLoading()
+    this.savingProfile = true
+    this.loadingHome = null
+    wx.hideKeyboard()
+    try {
+      const saved = await interaction.withLoading('保存中', () => api.saveMyProfile({ nickname, avatarUrl }))
+      if (this.unloaded) return
+      storage.saveUserProfile(saved)
+      this.setData({ showEditModal: false, profile: saved, focusNickname: false, keyboardHeight: 0 })
+    } catch (err) {
       wx.showToast({ title: api.getErrorMessage(err, '保存失败'), icon: 'none' })
-    })
-  },
-
-  ensureProfileBeforeJoin: function (resume) {
-    var that = this
-    var localProfile = storage.getUserProfile()
-
-    api.getMyProfile().then(function (profile) {
-      if (profile && profile.nickname && profile.avatarUrl) {
-        storage.saveUserProfile({
-          nickname: profile.nickname,
-          avatarUrl: profile.avatarUrl
-        })
-        resume(profile)
-        return
-      }
-
-      wx.showToast({ title: '请先完善头像和昵称', icon: 'none' })
-      that.pendingJoinAction = resume
-      that.setData({
-        showJoinModal: false,
-        showEditModal: true,
-        editNickname: (profile && profile.nickname) || localProfile.nickname || '',
-        editAvatarUrl: (profile && profile.avatarUrl) || localProfile.avatarUrl || ''
-      })
-    }).catch(function (err) {
-      console.error('load profile failed', err)
-      wx.showToast({ title: api.getErrorMessage(err, '请先完善资料'), icon: 'none' })
-      that.pendingJoinAction = resume
-      that.setData({
-        showJoinModal: false,
-        showEditModal: true,
-        editNickname: localProfile.nickname || '',
-        editAvatarUrl: localProfile.avatarUrl || ''
-      })
-    })
+      return
+    } finally {
+      this.savingProfile = false
+    }
+    if (this.createAfterSave) {
+      this.createAfterSave = false
+      await this.onCreateRoom()
+    } else {
+      wx.showToast({ title: '保存成功', icon: 'success' })
+      await this.loadData()
+    }
   }
 })

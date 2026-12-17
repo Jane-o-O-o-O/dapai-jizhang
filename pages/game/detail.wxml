@@ -1,4 +1,4 @@
-<view class="container{{theme === 'dark' ? ' dark' : ''}}">
+<view class="container{{theme === 'dark' ? ' dark' : ''}}" wx:if="{{game.id}}">
   <!-- 牌局信息 -->
   <view class="game-info">
     <view class="info-header">
@@ -9,7 +9,7 @@
     </view>
     <view class="info-meta">
       <text class="meta-item">{{game.players.length}} 人</text>
-      <text class="meta-item">{{game.rounds.length}} 局</text>
+      <text class="meta-item">{{game.roundCount || game.rounds.length}} 局</text>
       <text class="meta-item">{{timeText}}</text>
     </view>
   </view>

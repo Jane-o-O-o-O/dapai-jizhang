@@ -50,7 +50,8 @@ Page({
     }
 
     const scores = storage.calcGameScores(game)
-    const rankings = (game.players || []).map(p => ({
+    const tea = (game.players || []).find(storage.isTea)
+    const rankings = (game.players || []).filter(player => !storage.isTea(player)).map(p => ({
       ...p,
       total: scores[p.id] ? scores[p.id].total : 0
     })).sort((a, b) => b.total - a.total)
@@ -67,6 +68,7 @@ Page({
     this.setData({
       game: { ...game, rounds },
       rankings,
+      teaScore: tea && scores[tea.id] ? scores[tea.id].total : 0,
       timeText: storage.formatDate(game.createdAt, 'YYYY-MM-DD HH:mm')
     })
   },

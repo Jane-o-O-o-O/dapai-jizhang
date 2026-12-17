@@ -23,6 +23,29 @@ function roomStorageKey(id) {
   return KEYS.ROOM_KEY_PREFIX + id
 }
 
+function isTea(player) {
+  return player.role === 'tea' || (!player.openid && player.name === '茶水')
+}
+
+function countedGame(game) {
+  if (game.status !== 'finished') return game.status !== 'closed'
+  const count = game.rounds ? game.rounds.length : game.roundCount
+  if (count === 0) return false
+  const players = game.players || []
+  // 早期本地牌局没有微信身份，按真实座位统计。
+  return !players.length || players.filter(player => !isTea(player)).length >= 2
+}
+
+function bestPlayer(game) {
+  const people = new Set((game.players || []).filter(player => !isTea(player)).map(p => p.id))
+  const totals = game.playerTotals || Object.entries(calcGameScores(game)).map(([id, score]) => ({ id, ...score }))
+  let winner = null
+  for (const item of totals) {
+    if (people.has(item.id) && item.total > 0 && (!winner || item.total > winner.total)) winner = item
+  }
+  return winner
+}
+
 function summarizeGame(game) {
   var playerTotals = []
   var topPlayer = null
@@ -36,13 +59,8 @@ function summarizeGame(game) {
         total: scores[pid].total
       }
       playerTotals.push(item)
-      if (!topPlayer || item.total > topPlayer.total) {
-        topPlayer = item
-      }
     }
-    if (topPlayer && topPlayer.total === 0) {
-      topPlayer = null
-    }
+    topPlayer = bestPlayer({ players: game.players, playerTotals })
   }
 
   return {
@@ -159,7 +177,7 @@ function init() {
 // ========== 牌局操作 ==========
 
 function getGames() {
-  return wx.getStorageSync(KEYS.GAMES) || []
+  return (wx.getStorageSync(KEYS.GAMES) || []).filter(countedGame)
 }
 
 function getGameById(id) {
@@ -171,7 +189,7 @@ function getGameById(id) {
 }
 
 function saveGame(game) {
-  const games = getGames()
+  const games = wx.getStorageSync(KEYS.GAMES) || []
   const index = games.findIndex(g => g.id === game.id)
   const summary = summarizeGame(game)
   if (index >= 0) {
@@ -185,7 +203,7 @@ function saveGame(game) {
 }
 
 function deleteGame(id) {
-  let games = getGames()
+  let games = wx.getStorageSync(KEYS.GAMES) || []
   games = games.filter(g => g.id !== id)
   wx.removeStorageSync(gameStorageKey(id))
   wx.setStorageSync(KEYS.GAMES, games)
@@ -274,11 +292,8 @@ function getUserStats() {
 
     gamesForWinRate++
 
-    const allScores = totals.map(s => s.total)
-    const maxScore = Math.max(...allScores)
-    if (playerScore.total === maxScore && maxScore !== 0) {
-      winCount++
-    }
+    const winner = bestPlayer({ players, playerTotals: totals })
+    if (winner && playerScore.total === winner.total) winCount++
   })
 
   const winRate = gamesForWinRate > 0 ? Math.round(winCount / gamesForWinRate * 100) : 0
@@ -312,7 +327,7 @@ function saveRoom(room) {
   }
   if (index >= 0) {
     const saved = rooms[index]
-    if (saved.revision > (room.revision || 0) || (saved.status === 'finished' && room.status === 'playing')) {
+    if (saved.revision > (room.revision || 0) || (saved.status !== 'playing' && room.status === 'playing')) {
       return getRoomById(room.id)
     }
     rooms[index] = summary
@@ -499,7 +514,7 @@ function finishRoom(roomId) {
   var room = getRoomById(roomId)
   if (!room || room.status !== 'playing') return room
 
-  room.status = 'finished'
+  room.status = room.rounds.length ? 'finished' : 'closed'
   room.finishedAt = Date.now()
   room.updatedAt = Date.now()
   archiveRoom(room)
@@ -508,11 +523,12 @@ function finishRoom(roomId) {
 
 function archiveRoom(room) {
   // 先保存完整历史，再更改本地房间状态。中途失败后可从进行中列表重试。
-  saveFinishedGame(room)
+  if (room.status === 'finished' && countedGame(room)) saveFinishedGame(room)
   saveRoom(room)
 }
 
 function saveFinishedGame(room) {
+  if (room.status !== 'finished' || !countedGame(room)) return null
   var game = {
     id: room.id,
     typeName: room.name || '房间',
@@ -568,7 +584,7 @@ function checkAutoFinishRooms() {
       var lastUpdate = rooms[i].updatedAt || rooms[i].createdAt
       if (now - lastUpdate > timeout) {
         var finished = finishRoom(rooms[i].id)
-        if (finished) {
+        if (finished && finished.status === 'finished') {
           autoFinished.push(finished)
         }
       }
@@ -585,6 +601,8 @@ module.exports = {
   getGames,
   getGameById,
   saveGame,
+  isTea,
+  bestPlayer,
   deleteGame,
   calcGameScores,
   getUserProfile,

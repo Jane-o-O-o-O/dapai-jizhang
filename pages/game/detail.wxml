@@ -8,8 +8,9 @@
       </view>
     </view>
     <view class="info-meta">
-      <text class="meta-item">{{game.players.length}} 人</text>
-      <text class="meta-item">{{game.roundCount || game.rounds.length}} 局</text>
+      <text class="meta-item">{{rankings.length}} 人</text>
+      <text class="meta-item">{{game.roundCount || game.rounds.length}} 笔</text>
+      <text class="meta-item" wx:if="{{teaScore}}">茶水 {{teaScore}}</text>
       <text class="meta-item">{{timeText}}</text>
     </view>
   </view>

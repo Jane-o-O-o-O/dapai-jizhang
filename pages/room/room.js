@@ -3,6 +3,28 @@ var api = require('../../utils/api')
 var qrcode = require('../../utils/qrcode')
 var roomEntry = require('../../utils/room-entry')
 const interaction = require('../../utils/interaction')
+const roomWrite = require('../../utils/room-write')
+
+function cacheProfile(profile) {
+  try {
+    storage.saveUserProfile(profile)
+  } catch (err) {
+    console.error('cache profile failed', err)
+  }
+}
+
+function isEnded(room) {
+  return room.status === 'finished' || room.status === 'closed'
+}
+
+function writeErrorMessage(err, fallback) {
+  if (err.transportFailed || err.code === 'internal_error') return fallback
+  return api.getErrorMessage(err, fallback)
+}
+
+function isEmptyRoom(room) {
+  return !room.rounds.some(round => Object.values(round.scores || {}).some(value => value !== 0))
+}
 
 Page({
   data: {
@@ -15,6 +37,8 @@ Page({
     showNumpad: false,
     scoringPlayer: {},
     scoreInput: '',
+    pendingScore: null,
+    emptyRoom: true,
     keyboardHeight: 0,
     showQR: false,
     qrRows: [],
@@ -25,6 +49,7 @@ Page({
     profileNickname: '',
     profileAvatarUrl: '',
     showSettlement: false,
+    closingEmpty: false,
     settlementList: []
   },
 
@@ -84,15 +109,27 @@ Page({
         throw new Error('openid_required')
       }
       this.openid = profile.openid
-      storage.saveUserProfile(profile)
+      cacheProfile(profile)
       this.setData({ showProfileModal: false, keyboardHeight: 0 })
       this.applyRemoteRoom(result.room)
       if (this.roomVisible) this.startRoomSync()
     } catch (err) {
       if (this.unloaded) return
-      if (err.code === 'room_finished' && this.openid) {
-        await this.pollRoom()
-        if (this.data.room.status === 'finished') return
+      if (err.code === 'room_finished' || err.code === 'room_closed') {
+        try {
+          const profile = await api.getMyProfile()
+          const room = await api.getRoom(this.data.roomId)
+          if (this.unloaded) return
+          if (isEnded(room) && profile && profile.openid && room.players.some(p => p.openid === profile.openid)) {
+            this.openid = profile.openid
+            this.setData({ showProfileModal: false, keyboardHeight: 0 })
+            this.applyRemoteRoom(room)
+            return
+          }
+        } catch (readError) {
+          if (this.unloaded) return
+          if (readError.code !== 'player_not_found') err = readError
+        }
       }
       if (err.code === 'profile_required') {
         this.nicknameDraft = undefined
@@ -104,7 +141,7 @@ Page({
         })
         return
       }
-      const canRetry = !['room_finished', 'room_not_found', 'room_code_required'].includes(err.code)
+      const canRetry = !['room_finished', 'room_closed', 'room_not_found', 'room_code_required', 'room_code_conflict'].includes(err.code)
       wx.showModal({
         title: '进入房间失败',
         content: api.getErrorMessage(err, '请检查网络后重试'),
@@ -119,6 +156,10 @@ Page({
     } finally {
       wx.hideLoading()
       this.entering = false
+      if (this.restoredOutcome && !this.unloaded) {
+        this.notifyScoreOutcome(this.restoredOutcome)
+        this.restoredOutcome = null
+      }
     }
   },
 
@@ -255,7 +296,25 @@ Page({
     const patch = {
       myPlayerId,
       room: viewRoom,
+      emptyRoom: isEmptyRoom(room),
       displayRounds: this.buildDisplayRounds(viewRoom, myPlayerId)
+    }
+    if (myPlayerId && myPlayerId !== this.data.myPlayerId) {
+      this.pendingScore = roomWrite.read(room.id, myPlayerId)
+    }
+    if (this.pendingScore) {
+      const state = roomWrite.outcome(room, this.pendingScore)
+      if (state === 'pending') {
+        if (!this.writingRoom) patch.pendingScore = this.pendingScore
+      } else {
+        roomWrite.clear(this.pendingScore)
+        this.pendingScore = null
+        patch.pendingScore = null
+        patch.showNumpad = false
+        patch.keyboardHeight = 0
+        if (this.entering) this.restoredOutcome = state
+        else if (!this.writingRoom) this.notifyScoreOutcome(state)
+      }
     }
     if (this.data.showNumpad) {
       const target = players.find(player => player.id === this.data.scoringPlayer.id)
@@ -266,7 +325,7 @@ Page({
       patch.showSettlement = false
       wx.showToast({ title: '房间已更新，请重新结算', icon: 'none' })
     }
-    if (room.status === 'finished') {
+    if (isEnded(room)) {
       this.stopRoomSync()
       patch.showNumpad = false
       patch.showSettlement = false
@@ -310,11 +369,12 @@ Page({
     this.setData({ profileNickname: nickname })
     this.savingProfile = true
     wx.hideKeyboard()
+    let saved
     try {
-      const saved = await interaction.withLoading('保存中', () => api.saveMyProfile({ nickname, avatarUrl }))
+      saved = await interaction.withLoading('保存中', () => api.saveMyProfile({ nickname, avatarUrl }))
       if (this.unloaded) return
-      storage.saveUserProfile(saved)
-      this.setData({ profileAvatarUrl: saved.avatarUrl })
+      cacheProfile(saved)
+      this.setData({ profileAvatarUrl: saved.avatarUrl, showProfileModal: false, keyboardHeight: 0 })
     } catch (err) {
       wx.showToast({ title: api.getErrorMessage(err, '保存失败，请重试'), icon: 'none' })
       return
@@ -322,6 +382,9 @@ Page({
       this.savingProfile = false
     }
     if (!this.unloaded) await this.enterRoom()
+    if (saved.syncPending && this.data.room.id && !this.unloaded) {
+      wx.showToast({ title: '资料已保存，其他房间同步中', icon: 'none' })
+    }
   },
 
   buildDisplayRounds: function (room, myPlayerId) {
@@ -399,13 +462,45 @@ Page({
 
   // ========== 头像点击 → 转分 ==========
 
+  notifyScoreOutcome(state) {
+    const messages = {
+      saved: '上一笔已记入',
+      revoked: '这笔记录已撤销',
+      ended: '房间已结束，这笔未记入',
+      missing: '玩家已离开，这笔未记入'
+    }
+    wx.showToast({ title: messages[state], icon: 'none' })
+  },
+
+  async refreshAfterWrite() {
+    try {
+      const latest = await api.getRoom(this.data.roomId)
+      this.applyRemoteRoom(latest)
+    } catch (err) {
+      console.error('check room write failed', err)
+    }
+  },
+
+  onOpenPendingScore() {
+    const score = this.pendingScore
+    if (!score || this.writingRoom || this.data.showNumpad) return
+    const target = this.data.room.players.find(p => p.id === score.targetId)
+    if (!target) return
+    this.setData({
+      showNumpad: true,
+      scoringPlayer: target,
+      scoreInput: String(score.amount),
+      keyboardHeight: 0
+    })
+  },
+
   onTapPlayer(e) {
     const { room, myPlayerId, showNumpad, showSettlement, showQR } = this.data
     if (this.writingRoom || showNumpad || showSettlement || showQR || !myPlayerId || room.status !== 'playing') return
     const player = room.players.find(item => item.id === e.currentTarget.dataset.id)
     if (!player || player.id === myPlayerId) return
 
-    this.pendingScore = null
+    if (this.pendingScore) return this.onOpenPendingScore()
     this.setData({ showNumpad: true, scoringPlayer: player, scoreInput: '', keyboardHeight: 0 })
   },
 
@@ -422,7 +517,7 @@ Page({
   async onConfirmScore(event) {
     const { room, myPlayerId, scoringPlayer, scoreInput, showNumpad } = this.data
     if (!showNumpad || this.writingRoom || room.status !== 'playing') return
-    const input = interaction.submittedValue(event, scoreInput).trim()
+    const input = this.pendingScore ? String(this.pendingScore.amount) : interaction.submittedValue(event, scoreInput).trim()
     if (!/^(?:\d{1,6}(?:\.\d{1,2})?|\.\d{1,2})$/.test(input) || Number(input) === 0) {
       wx.showToast({ title: api.getErrorMessage({ code: 'amount_invalid' }), icon: 'none' })
       return
@@ -434,21 +529,45 @@ Page({
       return
     }
     const amount = Number(input)
-    // 网络超时后按原值重试沿用请求号，新的记分弹窗重新生成。
-    if (!this.pendingScore || this.pendingScore.amount !== amount) {
-      this.pendingScore = { amount, requestId: storage.genId() }
+    const score = this.pendingScore || {
+      roomId: room.id, sourceId: myPlayerId, targetId, amount,
+      targetName: scoringPlayer.name, requestId: storage.genId()
     }
+    if (score.sourceId !== myPlayerId || score.targetId !== targetId) return
+    // 发送前保留原请求，回包丢失、关闭弹窗或重进房间后均可核对。
+    this.pendingScore = score
+    roomWrite.remember(score)
     this.writingRoom = true
     this.setData({ scoreInput: input })
     wx.hideKeyboard()
     try {
       const updated = await interaction.withLoading('保存中', () =>
-        api.addRound(room.id, myPlayerId, targetId, amount, this.pendingScore.requestId))
+        api.addRound(room.id, myPlayerId, targetId, amount, score.requestId))
       if (this.unloaded) return
-      this.setData({ showNumpad: false, keyboardHeight: 0 })
       this.applyRemoteRoom(updated)
+      if (this.pendingScore) throw new Error('score_unconfirmed')
+      const state = roomWrite.outcome(this.data.room, score)
+      if (state !== 'saved') this.notifyScoreOutcome(state)
     } catch (err) {
-      if (!this.unloaded) wx.showToast({ title: api.getErrorMessage(err, '保存失败，请重试'), icon: 'none' })
+      if (this.unloaded) return
+      if (roomWrite.outcome(this.data.room, score) === 'pending') await this.refreshAfterWrite()
+      if (this.unloaded) return
+      const state = roomWrite.outcome(this.data.room, score)
+      if (state !== 'pending') {
+        this.notifyScoreOutcome(state)
+        return
+      }
+      const rejected = ['request_invalid', 'amount_invalid', 'invalid_source', 'player_not_found', 'round_not_found',
+        'room_not_found', 'room_finished', 'room_closed', 'client_outdated']
+      if (rejected.includes(err.code)) {
+        roomWrite.clear(score)
+        this.pendingScore = null
+        this.setData({ pendingScore: null, showNumpad: false })
+        wx.showToast({ title: api.getErrorMessage(err, '未记入'), icon: 'none' })
+        return
+      }
+      this.setData({ pendingScore: score, keyboardHeight: 0 })
+      wx.showToast({ title: '记分待确认，请按原单重试', icon: 'none' })
     } finally {
       this.writingRoom = false
     }
@@ -464,8 +583,14 @@ Page({
       if (!result.confirm || this.unloaded || this.data.room.status !== 'playing') return
       const updated = await interaction.withLoading('删除中', () => api.deleteRound(room.id, roundId))
       this.applyRemoteRoom(updated)
+      if (this.data.room.rounds.some(r => r.id === roundId)) throw new Error('delete_unconfirmed')
     } catch (err) {
-      if (!this.unloaded) wx.showToast({ title: api.getErrorMessage(err, '删除失败'), icon: 'none' })
+      if (this.unloaded) return
+      if (this.data.room.rounds.some(r => r.id === roundId)) await this.refreshAfterWrite()
+      if (this.unloaded) return
+      const removed = !this.data.room.rounds.some(r => r.id === roundId)
+      const title = removed ? '记录已删除' : writeErrorMessage(err, '删除结果待确认，请核对记录')
+      wx.showToast({ title, icon: 'none' })
     } finally {
       this.writingRoom = false
     }
@@ -539,27 +664,32 @@ Page({
   async onSettlement() {
     const { room, showSettlement } = this.data
     if (this.writingRoom || showSettlement || room.status !== 'playing') return
-    if (room.players.length < 2) {
-      wx.showToast({ title: '至少需要2名玩家', icon: 'none' })
-      return
-    }
+    if (this.pendingScore) return this.onOpenPendingScore()
     this.writingRoom = true
     try {
       const snapshot = await interaction.withLoading('结算中', () => api.getSettlementPreview(room.id))
       if (this.unloaded || this.data.room.status !== 'playing') return
-      const revision = snapshot.revision === undefined ? (room.revision || 0) : snapshot.revision
-      if (revision < this.data.room.revision) {
+      const revision = snapshot.revision
+      if (!Number.isInteger(revision) || revision < this.data.room.revision) {
         wx.showToast({ title: '房间已更新，请重新结算', icon: 'none' })
         return
       }
       if (!Array.isArray(snapshot.settlementList)) throw new Error('invalid_settlement')
+      const closingEmpty = snapshot.empty === true
       this.settlementRevision = revision
       const settlementList = Array.from(snapshot.settlementList, (entry, index) => ({
-        id: index, from: entry.from, to: entry.to, amount: entry.amount
+        id: index, from: entry.from, to: entry.to, amount: entry.amount,
+        fromId: entry.fromId, toId: entry.toId
       }))
-      this.setData({ settlementList, showSettlement: true })
+      this.setData({ settlementList, showSettlement: true, closingEmpty })
     } catch (err) {
-      wx.showToast({ title: api.getErrorMessage(err, '结算失败'), icon: 'none' })
+      if (this.unloaded) return
+      if (err.code === 'room_empty') {
+        wx.showToast({ title: '至少需要2名玩家，请邀请好友或撤销记分', icon: 'none' })
+        return
+      }
+      if (err.code === 'room_finished' || err.code === 'room_closed') await this.refreshAfterWrite()
+      if (!isEnded(this.data.room)) wx.showToast({ title: api.getErrorMessage(err, '结算失败'), icon: 'none' })
     } finally {
       this.writingRoom = false
     }
@@ -573,23 +703,30 @@ Page({
     if (this.writingRoom || !this.data.showSettlement || this.data.room.status !== 'playing') return
     this.writingRoom = true
     try {
-      const answer = await wx.showModal({ title: '结束房间', content: '确定结束当前房间？' })
-      if (!answer.confirm || this.unloaded || !this.data.showSettlement) return
-      const result = await interaction.withLoading('结束中', () =>
+      const closingEmpty = this.data.closingEmpty
+      if (!closingEmpty) {
+        const answer = await wx.showModal({ title: '结束房间', content: '确定结束当前房间？' })
+        if (!answer.confirm || this.unloaded || !this.data.showSettlement) return
+      }
+      const result = await interaction.withLoading(closingEmpty ? '关闭中' : '结束中', () =>
         api.finishRoom(this.data.roomId, this.settlementRevision))
       if (this.unloaded) return
+      if (!result.room || !isEnded(result.room)) throw new Error('finish_unconfirmed')
       this.applyRemoteRoom(result.room)
-      wx.showToast({ title: '已结束', icon: 'success' })
-      this.backTimer = setTimeout(() => this.onLeaveRoom(), 1500)
     } catch (err) {
       if (this.unloaded) return
-      if (err.code === 'room_changed' || err.code === 'room_finished') {
-        this.setData({ showSettlement: false })
-        await this.pollRoom()
+      if (!isEnded(this.data.room)) await this.refreshAfterWrite()
+      if (this.unloaded) return
+      if (!isEnded(this.data.room)) {
+        if (err.code === 'room_changed') this.setData({ showSettlement: false })
+        const title = writeErrorMessage(err, '结果待确认，请重新核对')
+        wx.showToast({ title, icon: 'none' })
+        return
       }
-      wx.showToast({ title: api.getErrorMessage(err, '结束失败'), icon: 'none' })
     } finally {
       this.writingRoom = false
     }
+    wx.showToast({ title: this.data.room.status === 'closed' ? '已关闭空房' : '已结束', icon: 'success' })
+    this.backTimer = setTimeout(() => this.onLeaveRoom(), 1500)
   }
 })

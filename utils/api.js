@@ -1,4 +1,8 @@
 const FUNCTION_NAME = 'room-api'
+const { genId } = require('./storage')
+const pendingRoomRequests = new Map()
+let currentOpenid = ''
+let uploadedAvatar = null
 
 function normalizeError(err) {
   var raw = err || {}
@@ -31,10 +35,17 @@ function getErrorMessage(err, fallback) {
     cloud_function_unavailable: '云开发不可用',
     room_not_found: '房间不存在',
     room_finished: '房间已结束',
+    room_closed: '房间已关闭',
+    client_outdated: '请更新小程序后重试',
+    room_empty: '至少两名玩家且有记分才能结算',
+    room_code_conflict: '房间码重复，请通过分享进入',
+    room_unbalanced: '积分不平衡，请核对记录',
     room_changed: '房间已更新，请重新结算',
     request_invalid: '本次记分已变更，请重新输入',
     invalid_source: '只能从自己的座位转给其他玩家',
     avatar_upload_failed: '头像上传失败，请重新选择',
+    save_unconfirmed: '暂时无法确认保存结果，请重试',
+    create_unconfirmed: '暂时无法确认建房结果，请重试',
     room_code_required: '请输入房间码',
     owner_name_required: '请先设置昵称',
     player_name_required: '请输入昵称',
@@ -88,16 +99,59 @@ function request(action, data) {
         resolve(result)
       },
       fail: function (err) {
-        reject(normalizeError(err))
+        const error = normalizeError(err)
+        error.transportFailed = true
+        reject(error)
       }
     })
   })
 }
 
-function createRoom(owner) {
-  return request('createRoom', { owner: owner || {} }).then(function (data) {
+// 先保存建房请求号，回包丢失时，首页和历史页重试同一笔操作。
+function pendingRoomRequest(openid) {
+  if (!pendingRoomRequests.has(openid)) {
+    let saved
+    try {
+      saved = wx.getStorageSync('poker_create_' + openid)
+    } catch (err) {
+      console.error('read pending room failed', err)
+    }
+    pendingRoomRequests.set(openid, typeof saved === 'string' && /^[\w-]{1,64}$/.test(saved) ? saved : '')
+  }
+  return pendingRoomRequests.get(openid)
+}
+
+function setRoomRequest(openid, requestId) {
+  pendingRoomRequests.set(openid, requestId)
+  const key = 'poker_create_' + openid
+  try {
+    if (requestId) wx.setStorageSync(key, requestId)
+    else wx.removeStorageSync(key)
+  } catch (err) {
+    console.error('persist pending room failed', err)
+  }
+}
+
+async function createRoom(owner) {
+  if (!currentOpenid) await getMyProfile()
+  const openid = currentOpenid
+  if (!openid) throw normalizeError({ error: 'profile_required' })
+  const requestId = pendingRoomRequest(openid) || genId()
+  setRoomRequest(openid, requestId)
+  try {
+    const data = await request('createRoom', { owner: owner || {}, requestId })
+    if (!data.room || !data.room.id) throw new Error('create_unconfirmed')
+    if (pendingRoomRequest(openid) === requestId) setRoomRequest(openid, '')
+    if (data.room.status === 'closed') throw new Error('room_closed')
+    if (data.room.status === 'finished') throw new Error('room_finished')
     return data.room
-  })
+  } catch (err) {
+    if (err.transportFailed) throw new Error('create_unconfirmed')
+    if (['room_finished', 'room_closed', 'request_invalid'].includes(err.code) && pendingRoomRequest(openid) === requestId) {
+      setRoomRequest(openid, '')
+    }
+    throw err
+  }
 }
 
 function ping() {
@@ -106,6 +160,7 @@ function ping() {
 
 function getMyProfile() {
   return request('getMyProfile', {}).then(function (data) {
+    currentOpenid = data.profile && data.profile.openid || ''
     return data.profile || null
   })
 }
@@ -117,7 +172,9 @@ async function saveMyProfile(profile) {
 
   // chooseAvatar 返回的临时路径仅本机可读，云端资料只保存可跨设备使用的地址。
   const localAvatar = !/^(cloud|https):\/\//i.test(avatarUrl) || /^https:\/\/(tmp|usr|localhost|127\.0\.0\.1)([:/]|$)/i.test(avatarUrl)
-  if (avatarUrl && localAvatar) {
+  if (avatarUrl && uploadedAvatar && uploadedAvatar.path === avatarUrl && uploadedAvatar.openid === currentOpenid) {
+    avatarUrl = uploadedAvatar.fileID
+  } else if (avatarUrl && localAvatar) {
     const suffix = avatarUrl.match(/\.(jpg|jpeg|png|webp)$/i)
     const filename = Date.now() + '-' + Math.random().toString(36).slice(2) + (suffix ? suffix[0] : '.jpg')
     try {
@@ -127,11 +184,25 @@ async function saveMyProfile(profile) {
       throw new Error('avatar_upload_failed')
     }
     if (!avatarUrl) throw new Error('avatar_upload_failed')
+    uploadedAvatar = { path: profile.avatarUrl.trim(), openid: currentOpenid, fileID: avatarUrl }
   }
   const payload = { nickname }
   if (profile.avatarUrl !== undefined) payload.avatarUrl = avatarUrl
-  const result = await request('saveMyProfile', payload)
-  return result.profile
+  let result
+  try {
+    result = await request('saveMyProfile', payload)
+  } catch (err) {
+    if (!err.transportFailed) throw err
+    // 超时可能发生在云端提交之后，先按本次提交的字段核实。
+    result = await request('getMyProfile').catch(() => null)
+    const saved = result && result.profile
+    if (!saved || saved.nickname !== nickname || (payload.avatarUrl !== undefined && saved.avatarUrl !== avatarUrl)) {
+      throw new Error('save_unconfirmed')
+    }
+  }
+  currentOpenid = result.profile.openid
+  uploadedAvatar = null
+  return result.syncPending ? { ...result.profile, syncPending: true } : result.profile
 }
 
 function getRoom(roomId) {
@@ -152,8 +223,15 @@ function listRooms(status) {
   })
 }
 
-function addPlayer(roomId) {
-  return request('addPlayer', { roomId })
+async function addPlayer(roomId) {
+  const data = await request('addPlayer', { roomId })
+  const openid = data.profile && data.profile.openid
+  // 建房回包丢失后，用户也可能从未结算列表或通过分享直接进入该房间。
+  if (openid && data.room.createRequestId && pendingRoomRequest(openid) === data.room.createRequestId) {
+    setRoomRequest(openid, '')
+  }
+  if (openid) currentOpenid = openid
+  return data
 }
 
 function addRound(roomId, sourceId, targetId, amount, requestId) {

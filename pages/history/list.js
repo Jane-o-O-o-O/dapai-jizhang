@@ -134,9 +134,13 @@ Page({
     if (this.creating) return
     this.creating = true
     try {
-      const room = await interaction.withLoading('创建中', () => api.createRoom(storage.getUserProfile()))
+      const room = await interaction.withLoading('创建中', () => api.createRoom())
       if (this.unloaded) return
-      storage.saveRoom(room)
+      try {
+        storage.saveRoom(room)
+      } catch (err) {
+        console.error('cache created room failed', err)
+      }
       wx.redirectTo({
         url: '/pages/room/room?id=' + room.id,
         fail: () => {

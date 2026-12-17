@@ -3,6 +3,14 @@ const api = require('../../utils/api')
 const roomEntry = require('../../utils/room-entry')
 const interaction = require('../../utils/interaction')
 
+function cacheProfile(profile) {
+  try {
+    storage.saveUserProfile(profile)
+  } catch (err) {
+    console.error('cache profile failed', err)
+  }
+}
+
 Page({
 
   data: {
@@ -80,19 +88,21 @@ Page({
     this.setNavBar(next)
   },
 
-  async loadData() {
-    const cached = storage.getUserProfile()
+  async loadData(savedProfile) {
     const playing = storage.getRooms().filter(room => room.status === 'playing')
-    const cachedRooms = playing.filter(room => room.players.some(p => p.openid && p.openid === cached.openid))
-    this.setData({ profile: cached, userStats: storage.getUserStats(), activeRooms: cachedRooms.slice(0, 2) })
+    if (!savedProfile) {
+      const cached = storage.getUserProfile()
+      const cachedRooms = playing.filter(room => room.players.some(p => p.openid && p.openid === cached.openid))
+      this.setData({ profile: cached, userStats: storage.getUserStats(), activeRooms: cachedRooms.slice(0, 2) })
+    }
 
-    const request = api.getMyProfile()
+    const request = savedProfile ? Promise.resolve(savedProfile) : api.getMyProfile()
     this.loadingHome = request
     try {
       const profile = await request
       if (this.loadingHome !== request) return
       const current = profile || { openid: '', nickname: '', avatarUrl: '' }
-      storage.saveUserProfile(current)
+      if (!savedProfile) cacheProfile(current)
       this.setData({ profile: current, userStats: storage.getUserStats() })
       const rooms = profile ? await api.listRooms('playing') : []
       if (this.loadingHome !== request) return
@@ -106,7 +116,9 @@ Page({
         try {
           const room = await api.getRoom(summary.id)
           if (this.loadingHome !== request) return
-          if (room.status === 'finished' && room.players.some(p => p.openid === current.openid)) {
+          if (!room.players.some(p => p.openid === current.openid)) continue
+          if (room.status === 'closed') storage.saveRoom(room)
+          if (room.status === 'finished') {
             storage.archiveRoom(room)
             this.setData({ userStats: storage.getUserStats() })
           }
@@ -125,9 +137,14 @@ Page({
     try {
       const room = await interaction.withLoading('创建中', () => api.createRoom(this.data.profile))
       if (this.unloaded) return
-      storage.saveRoom(room)
+      try {
+        storage.saveRoom(room)
+      } catch (err) {
+        console.error('cache created room failed', err)
+      }
       this.openRoom({ roomId: room.id })
     } catch (err) {
+      if (this.unloaded) return
       if (err.code === 'profile_required') {
         this.createAfterSave = true
         this.editProfile(err.response.profile || {})
@@ -275,10 +292,11 @@ Page({
     this.savingProfile = true
     this.loadingHome = null
     wx.hideKeyboard()
+    let saved
     try {
-      const saved = await interaction.withLoading('保存中', () => api.saveMyProfile({ nickname, avatarUrl }))
+      saved = await interaction.withLoading('保存中', () => api.saveMyProfile({ nickname, avatarUrl }))
       if (this.unloaded) return
-      storage.saveUserProfile(saved)
+      cacheProfile(saved)
       this.setData({ showEditModal: false, profile: saved, focusNickname: false, keyboardHeight: 0 })
     } catch (err) {
       wx.showToast({ title: api.getErrorMessage(err, '保存失败'), icon: 'none' })
@@ -290,8 +308,10 @@ Page({
       this.createAfterSave = false
       await this.onCreateRoom()
     } else {
-      wx.showToast({ title: '保存成功', icon: 'success' })
-      await this.loadData()
+      wx.showToast(saved.syncPending
+        ? { title: '资料已保存，部分房间待同步', icon: 'none' }
+        : { title: '保存成功', icon: 'success' })
+      await this.loadData(saved)
     }
   }
 })

@@ -1,4 +1,6 @@
 const cloud = require('wx-server-sdk')
+const crypto = require('crypto')
+const { computeSettlement } = require('./settlement')
 
 cloud.init({
   env: cloud.DYNAMIC_CURRENT_ENV
@@ -41,7 +43,7 @@ async function ensureCollection(name) {
 
 async function ensureCollections() {
   if (collectionsReady) return
-  await Promise.all(['poker_rooms', 'poker_histories', 'poker_users'].map(ensureCollection))
+  await Promise.all(['poker_rooms', 'poker_histories', 'poker_users', 'poker_room_codes'].map(ensureCollection))
   collectionsReady = true
 }
 
@@ -61,6 +63,7 @@ function summarizeRoom(room) {
     name: room.name,
     players: room.players || [],
     revision: room.revision || 0,
+    createRequestId: room.createRequestId || '',
     status: room.status,
     createdAt: room.createdAt,
     updatedAt: room.updatedAt,
@@ -83,6 +86,7 @@ async function getProfileByOpenid(openid, database = db) {
     openid,
     nickname: typeof data.nickname === 'string' ? data.nickname.trim() : '',
     avatarUrl: isSharedAvatar(data.avatarUrl) ? data.avatarUrl : '',
+    syncPending: !!data.syncPending,
     createdAt: data.createdAt,
     updatedAt: data.updatedAt
   }
@@ -105,18 +109,15 @@ async function getRoomProfile(transaction, openid, legacyPlayer) {
   return saved
 }
 
-async function createRoomName() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  for (let attempt = 0; attempt < 100; attempt++) {
-    let name = ''
-    for (let i = 0; i < 5; i++) {
-      name += chars.charAt(Math.floor(Math.random() * chars.length))
-    }
+function validRequestId(value) {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(value)
+}
 
-    const exists = await rooms.where({ name }).limit(1).get()
-    if (!exists.data.length) return name
-  }
-  throw new Error('room_name_generate_failed')
+function createRoomName() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+  let name = ''
+  for (let i = 0; i < 5; i++) name += chars[crypto.randomInt(chars.length)]
+  return name
 }
 
 async function getRoomById(roomId, database = db) {
@@ -156,7 +157,7 @@ async function updateRoom(roomId, change) {
   return db.runTransaction(async transaction => {
     const room = await getRoomById(roomId, transaction)
     if (!room) return error('room_not_found')
-    if (room.status !== 'playing') return error('room_finished')
+    if (room.status !== 'playing') return error(room.status === 'closed' ? 'room_closed' : 'room_finished')
 
     const merged = mergeDuplicateSeats(room)
     const result = await change(room, transaction)
@@ -197,41 +198,16 @@ function addScores(left, right) {
   return (scoreUnits(left) + scoreUnits(right)) / 100
 }
 
-function computeSettlement(players) {
-  const debtors = []
-  const creditors = []
+function hasMembers(room) {
+  return new Set(room.players.map(p => p.openid).filter(Boolean)).size >= 2
+}
 
-  for (const player of players || []) {
-    const units = scoreUnits(player.score)
-    if (units < 0) debtors.push({ id: player.id, name: player.name, amount: -units })
-    if (units > 0) creditors.push({ id: player.id, name: player.name, amount: units })
-  }
+function hasScores(room) {
+  return room.rounds.some(round => Object.values(round.scores || {}).some(value => value !== 0))
+}
 
-  debtors.sort((a, b) => b.amount - a.amount)
-  creditors.sort((a, b) => b.amount - a.amount)
-
-  const settlementList = []
-  let i = 0
-  let j = 0
-
-  while (i < debtors.length && j < creditors.length) {
-    const amount = Math.min(debtors[i].amount, creditors[j].amount)
-    if (amount > 0) {
-      settlementList.push({
-        from: debtors[i].name,
-        to: creditors[j].name,
-        amount: amount / 100
-      })
-    }
-
-    debtors[i].amount -= amount
-    creditors[j].amount -= amount
-
-    if (debtors[i].amount === 0) i++
-    if (creditors[j].amount === 0) j++
-  }
-
-  return settlementList
+function isMember(room, openid) {
+  return room.players.some(p => p.openid === openid)
 }
 
 async function ping() {
@@ -242,30 +218,67 @@ async function ping() {
 }
 
 async function createRoom(payload, openid) {
-  const id = genId()
-  const name = await createRoomName()
-  return db.runTransaction(async transaction => {
-    const profile = await getRoomProfile(transaction, openid, payload.owner)
-    if (!isProfileReady(profile)) return error('profile_required', { profile })
+  const legacyClient = payload.requestId === undefined
+  const requestId = legacyClient ? genId() : payload.requestId
+  if (!validRequestId(requestId)) return error('request_invalid')
 
-    const timestamp = now()
-    const room = {
-      id, name, revision: 1,
-      players: [{ id: genId(), name: '茶水', avatarUrl: '', score: 0, openid: '' }],
-      rounds: [],
-      status: 'playing',
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      finishedAt: 0
-    }
-    syncPlayer(room, profile)
-    await transaction.collection('poker_rooms').doc(id).set({ data: room })
-    return success({ room, profile })
-  })
+  // 重试始终命中本人同一房间，ID 加 r= 后仍在微信小程序码 32 字符限制内。
+  const id = crypto.createHash('sha256').update(openid + ':' + requestId).digest('hex').slice(0, 28)
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const name = createRoomName()
+    // 老房间没有占号记录，先避开。新房间的占号与建房在同一事务中完成。
+    const legacy = await rooms.where({ name }).limit(1).get()
+    if (legacy.data.length && legacy.data[0].id !== id) continue
+    const result = await db.runTransaction(async transaction => {
+      const codes = transaction.collection('poker_room_codes')
+      // 旧版没有建房请求号，重复点击时复用本人上一间尚无人加入的空房。
+      let lastRoom
+      if (legacyClient) {
+        const ownerKey = crypto.createHash('sha256').update(openid).digest('hex').slice(0, 24)
+        lastRoom = codes.doc('owner_' + ownerKey)
+        const { data } = await lastRoom.get()
+        const previous = data && await getRoomById(data.roomId, transaction)
+        if (previous && previous.status === 'playing' && previous.players[0].openid === openid &&
+            !hasMembers(previous) && !hasScores(previous)) {
+          return success({ room: previous })
+        }
+      }
+      const existing = await getRoomById(id, transaction)
+      if (existing) {
+        if (existing.createRequestId !== requestId || existing.players[0].openid !== openid) return error('request_invalid')
+        if (existing.status !== 'playing') return error(existing.status === 'closed' ? 'room_closed' : 'room_finished')
+        return success({ room: existing })
+      }
+      const reservation = codes.doc(name)
+      if ((await reservation.get()).data) return error('room_code_conflict')
+      const profile = await getRoomProfile(transaction, openid, payload.owner)
+      if (!isProfileReady(profile)) return error('profile_required', { profile })
+
+      const timestamp = now()
+      const room = {
+        id, name, revision: 1, createRequestId: requestId,
+        players: [{ id: genId(), name: '茶水', role: 'tea', avatarUrl: '', score: 0, openid: '' }],
+        rounds: [],
+        status: 'playing',
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        finishedAt: 0
+      }
+      syncPlayer(room, profile)
+      await reservation.set({ data: { roomId: id } })
+      if (lastRoom) await lastRoom.set({ data: { roomId: id } })
+      await transaction.collection('poker_rooms').doc(id).set({ data: room })
+      return success({ room, profile })
+    }, 6)
+    if (result.error !== 'room_code_conflict') return result
+  }
+  return error('room_code_conflict')
 }
 
 async function getMyProfile(payload, openid) {
-  return success({ profile: await getProfileByOpenid(openid) })
+  const profile = await getProfileByOpenid(openid)
+  if (profile && profile.syncPending) await syncSavedProfile(profile)
+  return success({ profile })
 }
 
 async function syncActiveRooms(openid) {
@@ -285,6 +298,22 @@ async function syncActiveRooms(openid) {
   }
 }
 
+// 先持久保存资料。同步中断的标记会随下次获取资料自动补偿。
+async function syncSavedProfile(profile) {
+  try {
+    await syncActiveRooms(profile.openid)
+    await db.runTransaction(async transaction => {
+      const current = await getProfileByOpenid(profile.openid, transaction)
+      if (!current || !current.syncPending || current.updatedAt !== profile.updatedAt) return
+      current.syncPending = false
+      await transaction.collection('poker_users').doc(profile.openid).set({ data: current })
+    })
+    profile.syncPending = false
+  } catch (err) {
+    console.error('profile sync pending', err.message)
+  }
+}
+
 async function saveMyProfile(payload, openid) {
   const nickname = typeof payload.nickname === 'string' ? payload.nickname.trim() : ''
   const avatarUrl = String(payload.avatarUrl || '').trim()
@@ -293,9 +322,9 @@ async function saveMyProfile(payload, openid) {
 
   const profile = await db.runTransaction(async transaction => {
     const current = await getProfileByOpenid(openid, transaction)
-    const timestamp = now()
+    const timestamp = Math.max(now(), ((current && current.updatedAt) || 0) + 1)
     const saved = {
-      openid, nickname,
+      openid, nickname, syncPending: true,
       avatarUrl: payload.avatarUrl === undefined && current ? current.avatarUrl : avatarUrl,
       createdAt: (current && current.createdAt) || timestamp,
       updatedAt: timestamp
@@ -303,14 +332,13 @@ async function saveMyProfile(payload, openid) {
     await transaction.collection('poker_users').doc(openid).set({ data: saved })
     return saved
   })
-  // 重试保存时仍检查所有进行中的房间，修复上次中断的同步。
-  await syncActiveRooms(openid)
-  return success({ profile })
+  await syncSavedProfile(profile)
+  return success({ profile, syncPending: profile.syncPending })
 }
 
-async function getRoom(payload) {
+async function getRoom(payload, openid) {
   const room = await getRoomById(payload.roomId)
-  if (!room) return error('room_not_found')
+  if (!room || !isMember(room, openid)) return error('room_not_found')
   return success({ room })
 }
 
@@ -318,7 +346,8 @@ async function getRoomByCode(payload) {
   const code = String(payload.code || '').trim().toUpperCase()
   if (!code) return error('room_code_required')
 
-  const result = await rooms.where({ name: code }).limit(1).get()
+  const result = await rooms.where({ name: code }).limit(2).get()
+  if (result.data.length > 1) return error('room_code_conflict')
   const room = normalizeRoom(result.data[0])
   if (!room) return error('room_not_found')
   return success({ room })
@@ -355,17 +384,16 @@ async function addRound(payload, openid) {
     if (!source || !target) return error('player_not_found')
 
     if (source.openid !== openid || source.id === target.id) return error('invalid_source')
-    // 同一座位的同一次提交即使超时重发，也只记一笔。旧客户端仍可省略请求号。
+    // 会删除小数点的旧版没有请求号，无法从 125 还原用户输入的 1.25。
     const requestId = payload.requestId
-    if (requestId !== undefined) {
-      if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(requestId)) return error('request_invalid')
-      const key = sourceId + ':' + requestId
-      if ((room.revokedRequests || []).includes(key)) return error('round_not_found')
-      const existing = room.rounds.find(item => item.requestKey === key)
-      if (existing) {
-        if (existing.scores[targetId] !== amount) return error('request_invalid')
-        return success({ room, round: existing, changed: false })
-      }
+    if (requestId === undefined) return error('client_outdated')
+    if (!validRequestId(requestId)) return error('request_invalid')
+    const requestKey = sourceId + ':' + requestId
+    if ((room.revokedRequests || []).includes(requestKey)) return error('round_not_found')
+    const existing = room.rounds.find(item => item.requestKey === requestKey)
+    if (existing) {
+      if (existing.scores[targetId] !== amount) return error('request_invalid')
+      return success({ room, round: existing, changed: false })
     }
     const scores = {}
     scores[sourceId] = -amount
@@ -374,12 +402,12 @@ async function addRound(payload, openid) {
     const round = {
       id: genId(),
       scores,
+      requestKey,
       note: source.name + ' -> ' + target.name,
       amount,
       createdAt: now()
     }
 
-    if (requestId) round.requestKey = sourceId + ':' + requestId
     room.rounds.push(round)
     source.score = addScores(source.score, -amount)
     target.score = addScores(target.score, amount)
@@ -408,17 +436,25 @@ async function deleteRound(payload, openid) {
   })
 }
 
-async function getSettlement(payload) {
+async function getSettlement(payload, openid) {
   const room = await getRoomById(payload.roomId)
-  if (!room) return error('room_not_found')
-  return success({ settlementList: computeSettlement(room.players || []), revision: room.revision || 0 })
+  if (!room || !isMember(room, openid)) return error('room_not_found')
+  if (room.status !== 'playing') return error(room.status === 'closed' ? 'room_closed' : 'room_finished')
+  mergeDuplicateSeats(room)
+  const empty = !hasScores(room)
+  if (!empty && !hasMembers(room)) return error('room_empty')
+  return success({ settlementList: computeSettlement(room.players), empty, revision: room.revision || 0 })
 }
 
 async function finishRoom(payload, openid) {
+  if (!Number.isSafeInteger(payload.revision)) return error('client_outdated')
   return updateRoom(payload.roomId, room => {
-    if (!room.players.some(player => player.openid === openid)) return error('player_not_found')
-    if (payload.revision !== undefined && payload.revision !== (room.revision || 0)) return error('room_changed')
-    room.status = 'finished'
+    if (!isMember(room, openid)) return error('player_not_found')
+    if (payload.revision !== (room.revision || 0)) return error('room_changed')
+    const empty = !hasScores(room)
+    if (!empty && !hasMembers(room)) return error('room_empty')
+    if (room.players.reduce((sum, player) => sum + scoreUnits(player.score), 0) !== 0) return error('room_unbalanced')
+    room.status = empty ? 'closed' : 'finished'
     room.finishedAt = now()
     return success({ room })
   })
@@ -505,6 +541,7 @@ exports.main = async function (event) {
     await ensureCollections()
     return await handler(event.payload || {}, openid)
   } catch (err) {
+    if (err.message === 'room_unbalanced') return error('room_unbalanced')
     console.error(err)
     return error('internal_error', {
       message: err.message || String(err)

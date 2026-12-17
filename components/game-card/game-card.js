@@ -27,14 +27,7 @@ Component({
     updateDisplay() {
       const game = this.data.game
       const timeText = game && game.createdAt ? storage.formatDate(game.createdAt, 'YYYY-MM-DD') : ''
-      let winner = null
-      if (game && game.status === 'finished') {
-        winner = game.topPlayer
-        if (!winner && game.rounds && game.rounds.length) {
-          const scores = Object.values(storage.calcGameScores(game))
-          winner = scores.sort((a, b) => b.total - a.total)[0]
-        }
-      }
+      const winner = game && game.status === 'finished' ? storage.bestPlayer(game) : null
       const topPlayer = winner && winner.total > 0 ? { name: winner.name, score: winner.total } : null
       this.setData({ timeText, topPlayer })
     },

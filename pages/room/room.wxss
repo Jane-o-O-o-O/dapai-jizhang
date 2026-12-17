@@ -200,6 +200,26 @@ page {
   letter-spacing: 2rpx;
 }
 
+.pending-score {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 24rpx;
+  margin-bottom: 20rpx;
+  background: var(--bg-card);
+  color: var(--cream);
+  border: 1rpx solid var(--border);
+  border-radius: 12rpx;
+  font-size: 26rpx;
+  cursor: pointer;
+}
+
+.pending-action {
+  flex-shrink: 0;
+  margin-left: 16rpx;
+  color: var(--gold-bright);
+}
+
 .rounds-list {
   display: flex;
   flex-direction: column;

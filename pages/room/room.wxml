@@ -31,6 +31,10 @@
       <text class="score-title">积分记录</text>
       <text class="score-count">共 {{room.rounds.length}} 笔</text>
     </view>
+    <view wx:if="{{pendingScore}}" class="pending-score" bindtap="onOpenPendingScore">
+      <text>向 {{pendingScore.targetName}} 转出 {{pendingScore.amount}} 分待确认</text>
+      <text class="pending-action">查看</text>
+    </view>
 
     <view class="rounds-list" wx:if="{{displayRounds.length > 0}}">
       <view class="round-message {{round.isMine ? 'round-message-mine' : 'round-message-other'}} {{round.hasPeriodGap ? 'round-period-gap' : ''}}" wx:for="{{displayRounds}}" wx:key="id" wx:for-item="round">
@@ -58,7 +62,7 @@
       </view>
     </view>
 
-    <view class="empty-rounds" wx:if="{{room.rounds.length === 0}}">
+    <view class="empty-rounds" wx:if="{{!pendingScore && room.rounds.length === 0 && room.status === 'playing'}}">
       <text class="empty-text">点击头像转出积分</text>
     </view>
   </view>
@@ -75,11 +79,11 @@
     </button>
     <view class="bottom-btn btn-end" bindtap="onSettlement">
       <view class="bottom-icon icon-end"></view>
-      <text class="bottom-text">结算</text>
+      <text class="bottom-text">{{emptyRoom ? '关闭空房' : '结算'}}</text>
     </view>
   </view>
   <view class="bottom-bar finished-bar" wx:else bindtap="onLeaveRoom">
-    <text class="bottom-text">房间已结束，返回首页</text>
+    <text class="bottom-text">{{room.status === 'closed' ? '空房已关闭' : '房间已结束'}}，返回首页</text>
   </view>
   </block>
 
@@ -119,7 +123,7 @@
 <!-- 转账输入弹窗 -->
 <view class="modal-mask {{keyboardHeight ? 'keyboard-open' : ''}}" style="padding-bottom: {{keyboardHeight}}px" wx:if="{{showNumpad}}" bindtap="onCloseNumpad">
   <view class="transfer-modal" catchtap="stopTap">
-    <text class="transfer-title">记账</text>
+    <text class="transfer-title">{{pendingScore ? '记分待确认' : '记账'}}</text>
     <view class="native-score-avatar-wrap">
       <image wx:if="{{scoringPlayer.avatarUrl}}" class="player-avatar native-score-avatar" src="{{scoringPlayer.avatarUrl}}" mode="aspectFill" binderror="onScoringAvatarError" />
       <view wx:else class="player-avatar player-avatar-default native-score-avatar">
@@ -132,7 +136,8 @@
         class="native-score-input"
         type="digit"
         value="{{scoreInput}}"
-        focus="{{showNumpad}}"
+        focus="{{showNumpad && !pendingScore}}"
+        disabled="{{!!pendingScore}}"
         adjust-position="{{false}}"
         hold-keyboard
         bindkeyboardheightchange="onKeyboardHeightChange"
@@ -144,8 +149,8 @@
       />
     </view>
     <view class="native-score-actions">
-      <view class="native-score-btn native-score-btn-cancel" bindtap="onCloseNumpad">取消</view>
-      <view class="native-score-btn native-score-btn-confirm" bindtap="onConfirmScore">确定</view>
+      <view class="native-score-btn native-score-btn-cancel" bindtap="onCloseNumpad">{{pendingScore ? '稍后' : '取消'}}</view>
+      <view class="native-score-btn native-score-btn-confirm" bindtap="onConfirmScore">{{pendingScore ? '原单重试' : '确定'}}</view>
     </view>
   </view>
 </view>
@@ -187,7 +192,7 @@
 <view class="modal-mask" wx:if="{{showSettlement}}" bindtap="onCloseSettlement">
   <view class="modal-content" catchtap="stopTap">
     <view class="modal-header">
-      <text class="modal-title">结算清单</text>
+      <text class="modal-title">{{closingEmpty ? '确认关闭空房？' : '结算清单'}}</text>
       <view class="modal-close" bindtap="onCloseSettlement">
         <text class="modal-close-icon">×</text>
       </view>
@@ -202,12 +207,12 @@
         </view>
       </view>
       <view class="settlement-empty" wx:else>
-        <text class="settlement-empty-text">无需结算</text>
+        <text class="settlement-empty-text">{{closingEmpty ? '空房关闭后不计入历史和统计。' : '无需结算'}}</text>
       </view>
     </view>
     <view class="modal-footer">
-      <view class="modal-btn modal-btn-cancel" bindtap="onCloseSettlement">关闭</view>
-      <view class="modal-btn modal-btn-confirm" bindtap="onConfirmEndRoom">结束房间</view>
+      <view class="modal-btn modal-btn-cancel" bindtap="onCloseSettlement">{{closingEmpty ? '取消' : '关闭'}}</view>
+      <view class="modal-btn modal-btn-confirm" bindtap="onConfirmEndRoom">{{closingEmpty ? '关闭空房' : '结束房间'}}</view>
     </view>
   </view>
 </view>

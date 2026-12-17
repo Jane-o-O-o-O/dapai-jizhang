@@ -15,7 +15,7 @@
     </view>
     <view class="info-row">
       <text class="info-item" wx:if="{{game.location}}">{{game.location}}</text>
-      <text class="info-item">{{game.roundCount || (game.rounds ? game.rounds.length : 0)}} 局</text>
+      <text class="info-item">{{game.roundCount || (game.rounds ? game.rounds.length : 0)}} 笔</text>
       <text class="info-item" wx:if="{{game.baseScore > 1}}">底分 {{game.baseScore}}</text>
     </view>
   </view>

@@ -104,6 +104,10 @@ Page({
       const current = profile || { openid: '', nickname: '', avatarUrl: '' }
       if (!savedProfile) cacheProfile(current)
       this.setData({ profile: current, userStats: storage.getUserStats() })
+      // 云端确认缺少昵称后再提示，用户取消后本页不重复弹窗。
+      if (!current.nickname && !this.profilePrompted && !this.data.showJoinModal && !this.navigating && !this.creating) {
+        this.editProfile(current)
+      }
       const rooms = profile ? await api.listRooms('playing') : []
       if (this.loadingHome !== request) return
       const mine = rooms.filter(room => room.players.some(player => player.openid === current.openid))
@@ -238,6 +242,7 @@ Page({
   },
 
   editProfile: function (profile) {
+    this.profilePrompted = true
     this.nicknameDraft = undefined
     this.setData({
       showEditModal: true,

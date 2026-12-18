@@ -93,8 +93,9 @@
 
   <!-- 未结算房间 -->
   <view class="active-rooms" wx:if="{{activeRooms.length > 0}}">
-    <text class="active-rooms-title">未结算房间</text>
-    <view class="active-room-item" wx:for="{{activeRooms}}" wx:key="id" bindtap="onEnterRoom" data-id="{{item.id}}">
+    <text class="active-rooms-title" wx:if="{{activeRooms.length > 1}}">未结算房间</text>
+    <view class="active-room-item" wx:for="{{activeRooms}}" wx:key="id" hover-class="none" bindtap="onEnterRoom" data-id="{{item.id}}">
+      <text class="active-rooms-title" wx:if="{{activeRooms.length === 1}}">未结算房间</text>
       <view class="active-room-info">
         <text class="active-room-name">{{item.name}}</text>
         <view class="active-room-players">

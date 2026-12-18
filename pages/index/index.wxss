@@ -427,30 +427,42 @@ page {
   margin-top: 32rpx;
   background: var(--bg-card);
   border-radius: 16rpx;
-  padding: 24rpx;
   border: 1rpx solid var(--border);
+  -webkit-tap-highlight-color: transparent;
 }
 
 .active-rooms-title {
   font-size: 28rpx;
   font-weight: 600;
   color: var(--cream);
-  margin-bottom: 16rpx;
+  padding: 24rpx 24rpx 0;
   display: block;
 }
 
 .active-room-item {
-  padding: 20rpx;
-  background: var(--bg-deep);
-  border-radius: 12rpx;
-  margin-bottom: 12rpx;
+  padding: 16rpx 24rpx 6rpx;
+}
+
+.active-room-item + .active-room-item {
+  padding-top: 6rpx;
 }
 
 .active-room-item:last-child {
-  margin-bottom: 0;
+  padding-bottom: 24rpx;
+}
+
+.active-room-item:only-child {
+  padding-top: 24rpx;
+}
+
+.active-room-item .active-rooms-title {
+  padding: 0 0 16rpx;
 }
 
 .active-room-info {
+  padding: 20rpx;
+  background: var(--bg-deep);
+  border-radius: 12rpx;
   display: flex;
   flex-direction: column;
   gap: 12rpx;

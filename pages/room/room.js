@@ -29,6 +29,7 @@ Page({
     myPlayerId: '',
     isOwner: false,
     room: { players: [], rounds: [], status: 'playing' },
+    teaIndex: -1,
     displayRounds: [],
     showNumpad: false,
     scoringPlayer: {},
@@ -298,6 +299,7 @@ Page({
       myPlayerId,
       isOwner: !!myPlayerId && myPlayerId === ownerId,
       room: viewRoom,
+      teaIndex: players.findIndex(storage.isTea),
       displayRounds: this.buildDisplayRounds(viewRoom, myPlayerId)
     }
     if (myPlayerId && myPlayerId !== this.data.myPlayerId) {

@@ -1,3 +1,19 @@
+<template name="playerCard">
+  <view class="player-card {{fixed ? 'tea-seat' : ''}}" bindtap="onTapPlayer" data-id="{{item.id}}">
+    <view class="player-avatar-wrap">
+      <image wx:if="{{item.avatarUrl}}" class="player-avatar" src="{{item.avatarUrl}}" mode="aspectFill" binderror="onPlayerAvatarError" data-id="{{item.id}}" data-index="{{index}}" />
+      <view wx:else class="player-avatar player-avatar-default">
+        <text class="player-avatar-char">{{item.initial}}</text>
+      </view>
+      <view class="player-me" wx:if="{{item.id === myPlayerId}}">
+        <text class="player-me-text">我</text>
+      </view>
+    </view>
+    <text class="player-name">{{item.name}}</text>
+    <text class="player-score {{item.score >= 0 ? 'score-positive' : 'score-negative'}}">{{item.score}}</text>
+  </view>
+</template>
+
 <view class="container{{theme === 'dark' ? ' dark' : ''}}">
   <block wx:if="{{room.id}}">
   <!-- 房间名 -->
@@ -7,23 +23,16 @@
   </view>
 
   <!-- 玩家横栏 -->
-  <scroll-view class="player-bar" scroll-x enable-flex>
-    <view class="player-list">
-      <view class="player-card" wx:for="{{room.players}}" wx:key="id" bindtap="onTapPlayer" data-id="{{item.id}}" data-index="{{index}}">
-        <view class="player-avatar-wrap">
-          <image wx:if="{{item.avatarUrl}}" class="player-avatar" src="{{item.avatarUrl}}" mode="aspectFill" binderror="onPlayerAvatarError" data-id="{{item.id}}" data-index="{{index}}" />
-          <view wx:else class="player-avatar player-avatar-default">
-            <text class="player-avatar-char">{{item.initial}}</text>
-          </view>
-          <view class="player-me" wx:if="{{item.id === myPlayerId}}">
-            <text class="player-me-text">我</text>
-          </view>
-        </view>
-        <text class="player-name">{{item.name}}</text>
-        <text class="player-score {{item.score >= 0 ? 'score-positive' : 'score-negative'}}">{{item.score}}</text>
+  <view class="player-bar">
+    <scroll-view class="player-scroll" scroll-x>
+      <view class="player-list">
+        <block wx:for="{{room.players}}" wx:key="id">
+          <template wx:if="{{index !== teaIndex}}" is="playerCard" data="{{item, index, myPlayerId}}" />
+        </block>
       </view>
-    </view>
-  </scroll-view>
+    </scroll-view>
+    <template wx:if="{{teaIndex >= 0}}" is="playerCard" data="{{item: room.players[teaIndex], index: teaIndex, fixed: true, myPlayerId}}" />
+  </view>
 
   <!-- 记录列表 -->
   <view class="score-section">

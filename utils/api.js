@@ -37,7 +37,7 @@ function getErrorMessage(err, fallback) {
     room_finished: '房间已结束',
     room_closed: '房间已关闭',
     client_outdated: '请更新小程序后重试',
-    room_empty: '至少两名玩家且有记分才能结算',
+    owner_required: '仅房主可操作',
     room_code_conflict: '房间码重复，请通过分享进入',
     room_unbalanced: '积分不平衡，请核对记录',
     room_changed: '房间已更新，请重新结算',

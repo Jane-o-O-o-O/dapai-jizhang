@@ -50,7 +50,7 @@ Page({
     profileNickname: '',
     profileAvatarUrl: '',
     showSettlement: false,
-    closingEmpty: false,
+    closingWithoutHistory: false,
     settlementList: []
   },
 
@@ -678,19 +678,15 @@ Page({
         return
       }
       if (!Array.isArray(snapshot.settlementList)) throw new Error('invalid_settlement')
-      const closingEmpty = snapshot.empty === true
+      const closingWithoutHistory = snapshot.empty === true || snapshot.solo === true
       this.settlementRevision = revision
       const settlementList = Array.from(snapshot.settlementList, (entry, index) => ({
         id: index, from: entry.from, to: entry.to, amount: entry.amount,
         fromId: entry.fromId, toId: entry.toId
       }))
-      this.setData({ settlementList, showSettlement: true, closingEmpty })
+      this.setData({ settlementList, showSettlement: true, closingWithoutHistory })
     } catch (err) {
       if (this.unloaded) return
-      if (err.code === 'room_empty') {
-        wx.showToast({ title: '至少需要2名玩家，请邀请好友或撤销记分', icon: 'none' })
-        return
-      }
       if (err.code === 'room_finished' || err.code === 'room_closed') await this.refreshAfterWrite()
       if (!isEnded(this.data.room)) wx.showToast({ title: api.getErrorMessage(err, '结算失败'), icon: 'none' })
     } finally {
@@ -703,15 +699,15 @@ Page({
   },
 
   async onConfirmEndRoom() {
-    if (this.writingRoom || !this.data.showSettlement || this.data.room.status !== 'playing') return
+    if (this.writingRoom || !this.data.isOwner || !this.data.showSettlement || this.data.room.status !== 'playing') return
     this.writingRoom = true
     try {
-      const closingEmpty = this.data.closingEmpty
-      if (!closingEmpty) {
+      const closingWithoutHistory = this.data.closingWithoutHistory
+      if (!closingWithoutHistory) {
         const answer = await wx.showModal({ title: '结束房间', content: '确定结束当前房间？' })
         if (!answer.confirm || this.unloaded || !this.data.showSettlement) return
       }
-      const result = await interaction.withLoading(closingEmpty ? '关闭中' : '结束中', () =>
+      const result = await interaction.withLoading(closingWithoutHistory ? '关闭中' : '结束中', () =>
         api.finishRoom(this.data.roomId, this.settlementRevision))
       if (this.unloaded) return
       if (!result.room || !isEnded(result.room)) throw new Error('finish_unconfirmed')
@@ -729,7 +725,7 @@ Page({
     } finally {
       this.writingRoom = false
     }
-    wx.showToast({ title: this.data.room.status === 'closed' ? '已关闭空房' : '已结束', icon: 'success' })
+    wx.showToast({ title: this.data.room.status === 'closed' ? '房间已关闭' : '已结束', icon: 'success' })
     this.backTimer = setTimeout(() => this.onLeaveRoom(), 1500)
   }
 })

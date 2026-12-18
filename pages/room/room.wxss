@@ -793,6 +793,19 @@ button.bottom-btn::after {
   background: #141414;
 }
 
+.settlement-modal .modal-body {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.settlement-note {
+  display: block;
+  padding: 16rpx 0;
+  font-size: 28rpx;
+  text-align: center;
+  color: var(--cream);
+}
+
 .settlement-list {
   display: flex;
   flex-direction: column;

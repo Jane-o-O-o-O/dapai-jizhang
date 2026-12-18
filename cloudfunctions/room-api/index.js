@@ -450,19 +450,22 @@ async function getSettlement(payload, openid) {
   if (room.status !== 'playing') return error(room.status === 'closed' ? 'room_closed' : 'room_finished')
   mergeDuplicateSeats(room)
   const empty = !hasScores(room)
-  if (!empty && !hasMembers(room)) return error('room_empty')
-  return success({ settlementList: computeSettlement(room.players), empty, revision: room.revision || 0 })
+  return success({
+    settlementList: computeSettlement(room.players),
+    empty,
+    solo: !empty && !hasMembers(room),
+    revision: room.revision || 0
+  })
 }
 
 async function finishRoom(payload, openid) {
   if (!Number.isSafeInteger(payload.revision)) return error('client_outdated')
   return updateRoom(payload.roomId, room => {
-    if (!isMember(room, openid)) return error('player_not_found')
+    if (!isOwner(room, openid)) return error('owner_required')
     if (payload.revision !== (room.revision || 0)) return error('room_changed')
-    const empty = !hasScores(room)
-    if (!empty && !hasMembers(room)) return error('room_empty')
     if (room.players.reduce((sum, player) => sum + scoreUnits(player.score), 0) !== 0) return error('room_unbalanced')
-    room.status = empty ? 'closed' : 'finished'
+    // 单人茶水账保留在原房间中，只有多人且有记分的牌局才归档。
+    room.status = hasMembers(room) && hasScores(room) ? 'finished' : 'closed'
     room.finishedAt = now()
     return success({ room })
   })

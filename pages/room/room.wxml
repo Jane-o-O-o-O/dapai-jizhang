@@ -83,7 +83,7 @@
     </view>
   </view>
   <view class="bottom-bar finished-bar" wx:else bindtap="onLeaveRoom">
-    <text class="bottom-text">{{room.status === 'closed' ? '空房已关闭' : '房间已结束'}}，返回首页</text>
+    <text class="bottom-text">{{room.status === 'closed' ? '房间已关闭' : '房间已结束'}}，返回首页</text>
   </view>
   </block>
 
@@ -190,9 +190,9 @@
 
 <!-- 结算弹窗 -->
 <view class="modal-mask" wx:if="{{showSettlement}}" bindtap="onCloseSettlement">
-  <view class="modal-content" catchtap="stopTap">
+  <view class="modal-content settlement-modal" catchtap="stopTap">
     <view class="modal-header">
-      <text class="modal-title">{{closingEmpty ? '确认关闭空房？' : '结算清单'}}</text>
+      <text class="modal-title">{{isOwner && closingWithoutHistory ? '确认关闭房间？' : '结算清单'}}</text>
       <view class="modal-close" bindtap="onCloseSettlement">
         <text class="modal-close-icon">×</text>
       </view>
@@ -206,13 +206,15 @@
           <text class="settlement-amount">{{item.amount}}</text>
         </view>
       </view>
-      <view class="settlement-empty" wx:else>
-        <text class="settlement-empty-text">{{closingEmpty ? '空房关闭后不计入历史和统计。' : '无需结算'}}</text>
+      <view class="settlement-empty" wx:elif="{{!isOwner || !closingWithoutHistory}}">
+        <text class="settlement-empty-text">无需结算</text>
       </view>
+      <text class="settlement-note" wx:if="{{!isOwner}}">仅房主可结束房间</text>
+      <text class="settlement-note" wx:elif="{{closingWithoutHistory}}">{{settlementList.length ? '保留单人记录，不计入战绩' : '空房关闭后不计入战绩'}}</text>
     </view>
     <view class="modal-footer">
-      <view class="modal-btn modal-btn-cancel" bindtap="onCloseSettlement">{{closingEmpty ? '取消' : '关闭'}}</view>
-      <view class="modal-btn modal-btn-confirm" bindtap="onConfirmEndRoom">{{closingEmpty ? '关闭空房' : '结束房间'}}</view>
+      <view class="modal-btn modal-btn-cancel" bindtap="onCloseSettlement">{{isOwner && closingWithoutHistory ? '取消' : '返回房间'}}</view>
+      <view wx:if="{{isOwner}}" class="modal-btn modal-btn-confirm" bindtap="onConfirmEndRoom">{{closingWithoutHistory ? '关闭房间' : '结束房间'}}</view>
     </view>
   </view>
 </view>

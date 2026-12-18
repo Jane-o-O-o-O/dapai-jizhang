@@ -342,7 +342,7 @@ async function getRoom(payload, openid) {
   return success({ room })
 }
 
-async function getRoomByCode(payload) {
+async function getRoomByCode(payload, openid) {
   const code = String(payload.code || '').trim().toUpperCase()
   if (!code) return error('room_code_required')
 
@@ -350,7 +350,8 @@ async function getRoomByCode(payload) {
   if (result.data.length > 1) return error('room_code_conflict')
   const room = normalizeRoom(result.data[0])
   if (!room) return error('room_not_found')
-  return success({ room })
+  if (isMember(room, openid)) return success({ room })
+  return success({ room: { id: room.id, name: room.name } })
 }
 
 async function listRooms(payload, openid) {
@@ -476,9 +477,9 @@ function buildGame(room) {
   }
 }
 
-async function getRoomQRCode(payload) {
+async function getRoomQRCode(payload, openid) {
   const room = await getRoomById(payload.roomId)
-  if (!room) return error('room_not_found')
+  if (!room || !isMember(room, openid)) return error('room_not_found')
 
   let fileID = room.qrFileID || ''
   if (!fileID) {

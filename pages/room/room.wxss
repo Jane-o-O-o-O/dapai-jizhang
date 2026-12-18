@@ -828,21 +828,7 @@ button.bottom-btn::after {
   padding: 40rpx 32rpx;
 }
 
-.qr-code {
-  width: 348rpx;
-  height: 348rpx;
-  padding: 18rpx;
-  background: #ffffff;
-  box-sizing: border-box;
-  margin-bottom: 28rpx;
-  display: flex;
-  flex-direction: column;
-  border-radius: 8rpx;
-  border: 1rpx solid rgba(0,0,0,0.08);
-}
-
-.qr-image,
-.qr-loading {
+.qr-image {
   width: 348rpx;
   height: 348rpx;
   margin-bottom: 28rpx;
@@ -852,31 +838,12 @@ button.bottom-btn::after {
   box-sizing: border-box;
 }
 
-.qr-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.qr-loading-text {
-  font-size: 26rpx;
-  color: var(--text-dim);
-}
-
-.qr-row {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-}
-
-.qr-cell {
-  flex: 1;
-  min-width: 0;
-  background: #ffffff;
-}
-
-.qr-cell-dark {
-  background: #111111;
+.qr-hidden {
+  visibility: hidden;
+  pointer-events: none;
+  position: absolute;
+  left: -200vw;
+  right: auto;
 }
 
 .room-id-display {
@@ -909,13 +876,6 @@ button.bottom-btn::after {
 .qr-hint {
   font-size: 26rpx;
   color: var(--text-dim);
-  text-align: center;
-}
-
-.qr-error {
-  margin-top: 12rpx;
-  font-size: 22rpx;
-  color: #e6575f;
   text-align: center;
 }
 

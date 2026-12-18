@@ -150,7 +150,7 @@
 </view>
 
 <!-- 房间号弹窗 -->
-<view class="modal-mask" wx:if="{{showQR}}" bindtap="onCloseQR">
+<view class="modal-mask {{showQR ? '' : 'qr-hidden'}}" wx:if="{{room.id && room.status === 'playing'}}" bindtap="onCloseQR">
   <view class="modal-content qr-modal" catchtap="stopTap">
     <view class="modal-header">
       <text class="modal-title">房间信息</text>
@@ -159,21 +159,14 @@
       </view>
     </view>
     <view class="qr-body">
-      <image class="qr-image" binderror="onQRCodeError" wx:if="{{qrImageUrl}}" src="{{qrImageUrl}}" mode="aspectFit" show-menu-by-longpress />
-      <view class="qr-loading" wx:elif="{{qrLoading}}">
-        <text class="qr-loading-text">小程序码生成中</text>
-      </view>
-      <view class="qr-code" wx:elif="{{qrRows.length > 0}}">
-        <view class="qr-row" wx:for="{{qrRows}}" wx:key="index" wx:for-item="row">
-          <view class="qr-cell {{cell.dark ? 'qr-cell-dark' : ''}}" wx:for="{{row.cells}}" wx:key="index" wx:for-item="cell"></view>
-        </view>
-      </view>
+      <image wx:if="{{qrImageUrl}}" class="qr-image"
+        src="{{qrImageUrl}}" data-src="{{qrImageUrl}}" mode="aspectFit" show-menu-by-longpress
+        bindload="onQRCodeLoaded" binderror="onQRCodeError" />
       <view class="room-id-display">
         <text class="room-id-label">房间号</text>
         <text class="room-id-value">{{room.name}}</text>
       </view>
-      <text class="qr-hint">{{qrImageUrl ? '微信扫一扫可直接进入房间' : '可在小程序内扫码或复制房间号进入'}}</text>
-      <text class="qr-error" wx:if="{{qrError}}">{{qrError}}</text>
+      <text class="qr-hint">微信扫一扫可直接进入房间</text>
       <view class="qr-actions">
         <button class="qr-action qr-action-primary" size="mini" open-type="share">分享房间</button>
         <view class="qr-action qr-action-secondary" bindtap="onCopyRoomName"><text>复制房间号</text></view>

@@ -1,6 +1,5 @@
 var storage = require('../../utils/storage')
 var api = require('../../utils/api')
-var qrcode = require('../../utils/qrcode')
 var roomEntry = require('../../utils/room-entry')
 const interaction = require('../../utils/interaction')
 const roomWrite = require('../../utils/room-write')
@@ -37,10 +36,8 @@ Page({
     pendingScore: null,
     keyboardHeight: 0,
     showQR: false,
-    qrRows: [],
     qrImageUrl: '',
-    qrLoading: false,
-    qrError: '',
+    qrReady: false,
     showProfileModal: false,
     profileNickname: '',
     profileAvatarUrl: '',
@@ -108,6 +105,7 @@ Page({
       cacheProfile(profile)
       this.setData({ showProfileModal: false, keyboardHeight: 0 })
       this.applyRemoteRoom(result.room)
+      this.prepareRoomCode(result.room)
       if (this.roomVisible) this.startRoomSync()
     } catch (err) {
       if (this.unloaded) return
@@ -576,46 +574,71 @@ Page({
 
   // ========== 房间号 ==========
 
+  prepareRoomCode(room) {
+    if (this.data.room.status !== 'playing' || this.data.qrImageUrl || this.qrRequest) return
+    if (room.qrFileID && room.qrFileID !== this.failedQRFile) {
+      this.setData({ qrImageUrl: room.qrFileID })
+    } else {
+      this.loadOfficialQRCode()
+    }
+  },
+
+  async loadOfficialQRCode() {
+    const roomId = this.data.roomId
+    if (!roomId || this.qrRequest || this.data.room.status !== 'playing') return
+    this.qrRequest = true
+    try {
+      const result = await api.getRoomQRCode(roomId)
+      if (this.unloaded || roomId !== this.data.roomId || this.data.room.status !== 'playing') return
+      const url = result.tempFileURL || result.fileID
+      if (!url || url === this.failedQRFile) throw new Error('room_qr_failed')
+      this.setData({ qrImageUrl: url })
+    } catch (err) {
+      this.onQRCodeUnavailable()
+    } finally {
+      this.qrRequest = false
+    }
+  },
+
+  onQRCodeLoaded(e) {
+    if (this.unloaded || this.data.room.status !== 'playing' || e.currentTarget.dataset.src !== this.data.qrImageUrl) return
+    const showQR = this.data.showQR || (this.waitingForQR && !this.data.showNumpad && !this.data.showSettlement)
+    this.waitingForQR = false
+    this.setData({ qrReady: true, showQR: !!showQR })
+  },
+
+  onQRCodeError(e) {
+    const src = e.currentTarget.dataset.src
+    if (this.unloaded || src !== this.data.qrImageUrl) return
+    this.waitingForQR = this.waitingForQR || this.data.showQR
+    this.setData({ qrImageUrl: '', qrReady: false, showQR: false })
+    // 本机临时文件或云文件失效时，重新取微信小程序码的临时链接。
+    if (src && !src.startsWith('https://') && src !== this.failedQRFile) {
+      this.failedQRFile = src
+      this.loadOfficialQRCode()
+    } else {
+      this.onQRCodeUnavailable()
+    }
+  },
+
+  onQRCodeUnavailable() {
+    if (this.unloaded || !this.waitingForQR || this.data.room.status !== 'playing') return
+    this.waitingForQR = false
+    wx.showToast({ title: '小程序码加载失败，请重试', icon: 'none' })
+  },
+
   onShowQR: function () {
     if (this.data.showQR || this.data.room.status !== 'playing' || this.writingRoom) return
-    var code = this.data.room.name || ''
-    var rows = []
-    try {
-      rows = qrcode.createRows('poker_room:' + code)
-    } catch (err) {
-      wx.showToast({ title: '二维码生成失败', icon: 'none' })
+    if (this.data.qrReady) {
+      this.setData({ showQR: true })
+    } else {
+      this.waitingForQR = true
+      if (!this.data.qrImageUrl) this.loadOfficialQRCode()
     }
-    this.setData({ showQR: true, qrRows: rows, qrError: '' })
-    this.loadOfficialQRCode()
-  },
-
-  loadOfficialQRCode: function () {
-    var that = this
-    if (!this.data.roomId || this.data.qrImageUrl || this.data.qrLoading) return
-
-    this.setData({ qrLoading: true, qrError: '' })
-    api.getRoomQRCode(this.data.roomId).then(function (result) {
-      if (that.unloaded) return
-      that.setData({
-        qrImageUrl: result.tempFileURL || result.fileID || '',
-        qrLoading: false,
-        qrError: result.tempFileURL || result.fileID ? '' : '小程序码暂不可用'
-      })
-    }).catch(function (err) {
-      if (that.unloaded) return
-      console.error('load official qrcode failed', err)
-      that.setData({
-        qrLoading: false,
-        qrError: api.getErrorMessage(err, '小程序码暂不可用')
-      })
-    })
-  },
-
-  onQRCodeError() {
-    this.setData({ qrImageUrl: '', qrLoading: false, qrError: '小程序码加载失败，请用下方房间号进入' })
   },
 
   onCloseQR: function () {
+    this.waitingForQR = false
     this.setData({ showQR: false })
   },
 

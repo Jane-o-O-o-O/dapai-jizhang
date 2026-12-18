@@ -32,6 +32,7 @@ Page({
     roomId: '',
     pendingRoomCode: '',
     myPlayerId: '',
+    isOwner: false,
     room: { players: [], rounds: [], status: 'playing' },
     displayRounds: [],
     showNumpad: false,
@@ -292,9 +293,11 @@ Page({
     }))
     const mine = players.find(player => player.openid && player.openid === this.openid)
     const myPlayerId = mine ? mine.id : ''
+    const ownerId = room.ownerId || (players[0] && players[0].id)
     const viewRoom = { ...room, players }
     const patch = {
       myPlayerId,
+      isOwner: !!myPlayerId && myPlayerId === ownerId,
       room: viewRoom,
       emptyRoom: isEmptyRoom(room),
       displayRounds: this.buildDisplayRounds(viewRoom, myPlayerId)

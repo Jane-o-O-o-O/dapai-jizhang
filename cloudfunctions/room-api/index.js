@@ -54,6 +54,9 @@ function normalizeRoom(doc) {
   delete room._id
   delete room._openid
   if (id) room.id = id
+  // 旧版建房时首座固定为房主。缺少微信身份时不能把权限顺延给后来者。
+  const first = room.players && room.players[0]
+  if (!room.ownerId && first && first.openid && first.role !== 'tea') room.ownerId = first.id
   return room
 }
 
@@ -210,6 +213,10 @@ function isMember(room, openid) {
   return room.players.some(p => p.openid === openid)
 }
 
+function isOwner(room, openid) {
+  return !!room.ownerId && room.players.some(p => p.id === room.ownerId && p.openid === openid)
+}
+
 async function ping() {
   return success({
     service: 'room-api',
@@ -238,14 +245,14 @@ async function createRoom(payload, openid) {
         lastRoom = codes.doc('owner_' + ownerKey)
         const { data } = await lastRoom.get()
         const previous = data && await getRoomById(data.roomId, transaction)
-        if (previous && previous.status === 'playing' && previous.players[0].openid === openid &&
+        if (previous && previous.status === 'playing' && isOwner(previous, openid) &&
             !hasMembers(previous) && !hasScores(previous)) {
           return success({ room: previous })
         }
       }
       const existing = await getRoomById(id, transaction)
       if (existing) {
-        if (existing.createRequestId !== requestId || existing.players[0].openid !== openid) return error('request_invalid')
+        if (existing.createRequestId !== requestId || !isOwner(existing, openid)) return error('request_invalid')
         if (existing.status !== 'playing') return error(existing.status === 'closed' ? 'room_closed' : 'room_finished')
         return success({ room: existing })
       }
@@ -264,7 +271,7 @@ async function createRoom(payload, openid) {
         updatedAt: timestamp,
         finishedAt: 0
       }
-      syncPlayer(room, profile)
+      room.ownerId = syncPlayer(room, profile).player.id
       await reservation.set({ data: { roomId: id } })
       if (lastRoom) await lastRoom.set({ data: { roomId: id } })
       await transaction.collection('poker_rooms').doc(id).set({ data: room })

@@ -146,7 +146,7 @@ Page({
       } catch (err) {
         console.error('cache created room failed', err)
       }
-      this.openRoom({ roomId: room.id })
+      this.navigate(roomEntry.createdRoomPath(room.id))
     } catch (err) {
       if (this.unloaded) return
       if (err.code === 'profile_required') {

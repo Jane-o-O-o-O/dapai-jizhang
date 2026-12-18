@@ -49,6 +49,7 @@ Page({
   onLoad: function (options) {
     var theme = wx.getStorageSync('poker_theme') || 'light'
     var entry = roomEntry.getEntryFromOptions(options)
+    this.showCodeOnEntry = options && options.created === '1'
     this.setData({ theme: theme, roomId: entry.roomId, pendingRoomCode: entry.roomCode || '' })
     this.setNavBar(theme)
   },
@@ -86,7 +87,9 @@ Page({
   async enterRoom() {
     if (this.entering || this.unloaded || this.leaving) return
     this.entering = true
-    wx.showLoading({ title: '进入中', mask: true })
+    const created = this.showCodeOnEntry && api.takeCreatedRoom(this.data.roomId)
+    const needsEntry = !created || !created.profile
+    if (needsEntry) wx.showLoading({ title: '进入中', mask: true })
     try {
       if (!this.data.roomId) {
         const room = await api.getRoomByCode(this.data.pendingRoomCode)
@@ -95,7 +98,7 @@ Page({
       }
 
       // 扫码、分享、房间码和重进都由云函数确认微信身份和座位。
-      const result = await api.addPlayer(this.data.roomId)
+      const result = needsEntry ? await api.addPlayer(this.data.roomId) : created
       if (this.unloaded) return
       const profile = result.profile || await api.getMyProfile()
       if (!profile || !profile.openid || result.player.openid !== profile.openid) {
@@ -105,7 +108,10 @@ Page({
       cacheProfile(profile)
       this.setData({ showProfileModal: false, keyboardHeight: 0 })
       this.applyRemoteRoom(result.room)
-      this.prepareRoomCode(result.room)
+      if (created) this.setData({ qrImageUrl: created.qrImageUrl })
+      else this.prepareRoomCode(result.room)
+      if (this.showCodeOnEntry && this.data.isOwner) this.onShowQR()
+      this.showCodeOnEntry = false
       if (this.roomVisible) this.startRoomSync()
     } catch (err) {
       if (this.unloaded) return
@@ -148,7 +154,7 @@ Page({
         }
       })
     } finally {
-      wx.hideLoading()
+      if (needsEntry) wx.hideLoading()
       this.entering = false
       if (this.restoredOutcome && !this.unloaded) {
         this.notifyScoreOutcome(this.restoredOutcome)

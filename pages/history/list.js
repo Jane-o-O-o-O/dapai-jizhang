@@ -1,5 +1,6 @@
 const storage = require('../../utils/storage')
 const api = require('../../utils/api')
+const roomEntry = require('../../utils/room-entry')
 const interaction = require('../../utils/interaction')
 
 Page({
@@ -142,7 +143,7 @@ Page({
         console.error('cache created room failed', err)
       }
       wx.redirectTo({
-        url: '/pages/room/room?id=' + room.id,
+        url: roomEntry.createdRoomPath(room.id),
         fail: () => {
           this.creating = false
           wx.showToast({ title: '房间已创建，请从首页进入', icon: 'none' })

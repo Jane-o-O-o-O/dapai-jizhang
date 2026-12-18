@@ -3,6 +3,7 @@ const { genId } = require('./storage')
 const pendingRoomRequests = new Map()
 let currentOpenid = ''
 let uploadedAvatar = null
+let createdRoom = null
 
 function normalizeError(err) {
   var raw = err || {}
@@ -46,6 +47,7 @@ function getErrorMessage(err, fallback) {
     avatar_upload_failed: '头像上传失败，请重新选择',
     save_unconfirmed: '暂时无法确认保存结果，请重试',
     create_unconfirmed: '暂时无法确认建房结果，请重试',
+    room_qr_failed: '小程序码加载失败，请再次点击创建房间',
     room_code_required: '请输入房间码',
     owner_name_required: '请先设置昵称',
     player_name_required: '请输入昵称',
@@ -141,9 +143,14 @@ async function createRoom(owner) {
   try {
     const data = await request('createRoom', { owner: owner || {}, requestId })
     if (!data.room || !data.room.id) throw new Error('create_unconfirmed')
+    if (data.room.status === 'closed') throw normalizeError({ error: 'room_closed' })
+    if (data.room.status === 'finished') throw normalizeError({ error: 'room_finished' })
+
+    // 小程序码就绪后才完成建房。失败时保留请求号，重试仍使用同一间房。
+    const qrImageUrl = await downloadRoomCode(data.room.id)
+    const player = data.room.players.find(item => item.openid === openid)
+    createdRoom = { room: data.room, profile: data.profile, player, qrImageUrl }
     if (pendingRoomRequest(openid) === requestId) setRoomRequest(openid, '')
-    if (data.room.status === 'closed') throw new Error('room_closed')
-    if (data.room.status === 'finished') throw new Error('room_finished')
     return data.room
   } catch (err) {
     if (err.transportFailed) throw new Error('create_unconfirmed')
@@ -152,6 +159,13 @@ async function createRoom(owner) {
     }
     throw err
   }
+}
+
+function takeCreatedRoom(roomId) {
+  if (!createdRoom || createdRoom.room.id !== roomId) return null
+  const result = createdRoom
+  createdRoom = null
+  return result.player && result.player.openid === currentOpenid ? result : null
 }
 
 function ping() {
@@ -274,6 +288,29 @@ function getRoomQRCode(roomId) {
   })
 }
 
+async function downloadRoomCode(roomId) {
+  try {
+    const { fileID, tempFileURL } = await getRoomQRCode(roomId)
+    if (fileID) {
+      try {
+        const { tempFilePath } = await wx.cloud.downloadFile({ fileID })
+        if (!tempFilePath) throw new Error('room_qr_failed')
+        await wx.getImageInfo({ src: tempFilePath })
+        return tempFilePath
+      } catch (err) {
+        if (!tempFileURL) throw err
+      }
+    }
+    if (tempFileURL) {
+      const image = await wx.getImageInfo({ src: tempFileURL })
+      if (image.path) return image.path
+    }
+  } catch (err) {
+    console.error('download room code failed', err)
+  }
+  throw normalizeError({ error: 'room_qr_failed' })
+}
+
 module.exports = {
   FUNCTION_NAME: FUNCTION_NAME,
   request: request,
@@ -283,6 +320,7 @@ module.exports = {
   getMyProfile: getMyProfile,
   saveMyProfile: saveMyProfile,
   createRoom: createRoom,
+  takeCreatedRoom,
   getRoom: getRoom,
   getRoomByCode: getRoomByCode,
   listRooms: listRooms,

@@ -34,6 +34,10 @@ function normalizeRoomCode(code) {
   return String(code || '').trim().replace(/^poker_room:/i, '').replace(/\s/g, '').toUpperCase()
 }
 
+function createdRoomPath(roomId) {
+  return '/pages/room/room?id=' + encodeURIComponent(roomId) + '&created=1'
+}
+
 function getEntryFromOptions(options) {
   var rawOptions = options || {}
   var sceneParams = parseParams(rawOptions.scene || '')
@@ -70,6 +74,7 @@ function getEntryFromScanResult(scanResult) {
 }
 
 module.exports = {
+  createdRoomPath,
   getEntryFromOptions: getEntryFromOptions,
   getEntryFromPath: getEntryFromPath,
   getEntryFromScanResult: getEntryFromScanResult,

@@ -67,16 +67,13 @@
   <!-- 底部操作栏 -->
   <view class="bottom-bar" wx:if="{{room.status === 'playing'}}">
     <view class="bottom-btn btn-qr" bindtap="onShowQR">
-      <view class="bottom-icon icon-qr"></view>
-      <text class="bottom-text">二维码</text>
+      <text class="bottom-text">房间二维码</text>
     </view>
     <button class="bottom-btn btn-share" size="mini" open-type="share">
-      <view class="bottom-icon icon-share"></view>
       <text class="bottom-text">分享</text>
     </button>
     <view class="bottom-btn btn-end" bindtap="onSettlement">
-      <view class="bottom-icon icon-end"></view>
-      <text class="bottom-text">{{emptyRoom ? '关闭空房' : '结算'}}</text>
+      <text class="bottom-text">结算</text>
     </view>
   </view>
   <view class="bottom-bar finished-bar" wx:else bindtap="onLeaveRoom">

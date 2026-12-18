@@ -22,10 +22,6 @@ function writeErrorMessage(err, fallback) {
   return api.getErrorMessage(err, fallback)
 }
 
-function isEmptyRoom(room) {
-  return !room.rounds.some(round => Object.values(round.scores || {}).some(value => value !== 0))
-}
-
 Page({
   data: {
     theme: 'light',
@@ -39,7 +35,6 @@ Page({
     scoringPlayer: {},
     scoreInput: '',
     pendingScore: null,
-    emptyRoom: true,
     keyboardHeight: 0,
     showQR: false,
     qrRows: [],
@@ -299,7 +294,6 @@ Page({
       myPlayerId,
       isOwner: !!myPlayerId && myPlayerId === ownerId,
       room: viewRoom,
-      emptyRoom: isEmptyRoom(room),
       displayRounds: this.buildDisplayRounds(viewRoom, myPlayerId)
     }
     if (myPlayerId && myPlayerId !== this.data.myPlayerId) {

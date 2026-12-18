@@ -55,9 +55,6 @@
             <text class="round-action">转出</text>
             <text class="round-amount">{{round.amount}}</text>
           </view>
-          <view wx:if="{{room.status === 'playing'}}" class="round-delete" aria-label="删除记录" catchtap="onDeleteRound" data-id="{{round.id}}">
-            <text class="modal-close-icon">×</text>
-          </view>
         </view>
       </view>
     </view>

@@ -483,33 +483,6 @@ function addRoomRound(roomId, scores, note, amount) {
   return round
 }
 
-function deleteRoomRound(roomId, roundId) {
-  var room = getRoomById(roomId)
-  if (!room || room.status !== 'playing') return null
-
-  var round = null
-  for (var i = 0; i < room.rounds.length; i++) {
-    if (room.rounds[i].id === roundId) {
-      round = room.rounds[i]
-      break
-    }
-  }
-
-  if (round) {
-    for (var i = 0; i < room.players.length; i++) {
-      var pid = room.players[i].id
-      if (round.scores[pid] !== undefined) {
-        room.players[i].score = addScores(room.players[i].score, -round.scores[pid])
-      }
-    }
-    room.rounds = room.rounds.filter(function (r) { return r.id !== roundId })
-  }
-
-  room.updatedAt = Date.now()
-  saveRoom(room)
-  return room
-}
-
 function finishRoom(roomId) {
   var room = getRoomById(roomId)
   if (!room || room.status !== 'playing') return room
@@ -615,7 +588,6 @@ module.exports = {
   addPlayerToRoom,
   syncRoomOwnerProfile,
   addRoomRound,
-  deleteRoomRound,
   finishRoom,
   archiveRoom,
   saveFinishedGame,

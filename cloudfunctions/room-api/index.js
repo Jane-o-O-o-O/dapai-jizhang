@@ -53,6 +53,7 @@ function normalizeRoom(doc) {
   const id = room.id || room._id
   delete room._id
   delete room._openid
+  delete room.scoringPaused
   if (id) room.id = id
   // 旧版建房时首座固定为房主。缺少微信身份时不能把权限顺延给后来者。
   const first = room.players && room.players[0]
@@ -397,6 +398,7 @@ async function addRound(payload, openid) {
     if (requestId === undefined) return error('client_outdated')
     if (!validRequestId(requestId)) return error('request_invalid')
     const requestKey = sourceId + ':' + requestId
+    // 兼容旧版已作废的请求号，避免断线重试把旧账重新记入。
     if ((room.revokedRequests || []).includes(requestKey)) return error('round_not_found')
     const existing = room.rounds.find(item => item.requestKey === requestKey)
     if (existing) {
@@ -420,27 +422,6 @@ async function addRound(payload, openid) {
     source.score = addScores(source.score, -amount)
     target.score = addScores(target.score, amount)
     return success({ room, round })
-  })
-}
-
-async function deleteRound(payload, openid) {
-  return updateRoom(payload.roomId, room => {
-    if (!room.players.some(player => player.openid === openid)) return error('player_not_found')
-    const roundId = String(payload.roundId || '').trim()
-    const round = (room.rounds || []).find(item => item.id === roundId)
-    if (!round) return error('round_not_found')
-
-    if (round.requestKey) {
-      room.revokedRequests = room.revokedRequests || []
-      room.revokedRequests.push(round.requestKey)
-    }
-    for (const player of room.players || []) {
-      const delta = round.scores[player.id]
-      if (delta !== undefined) player.score = addScores(player.score, -delta)
-    }
-
-    room.rounds = (room.rounds || []).filter(item => item.id !== roundId)
-    return success({ room })
   })
 }
 
@@ -535,7 +516,6 @@ const handlers = {
   listRooms,
   addPlayer,
   addRound,
-  deleteRound,
   getSettlement,
   finishRoom,
   getRoomQRCode

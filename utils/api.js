@@ -246,15 +246,6 @@ function addRound(roomId, sourceId, targetId, amount, requestId) {
   })
 }
 
-function deleteRound(roomId, roundId) {
-  return request('deleteRound', {
-    roomId: roomId,
-    roundId: roundId
-  }).then(function (data) {
-    return data.room
-  })
-}
-
 function getSettlementPreview(roomId) {
   return request('getSettlement', { roomId })
 }
@@ -297,7 +288,6 @@ module.exports = {
   listRooms: listRooms,
   addPlayer: addPlayer,
   addRound: addRound,
-  deleteRound: deleteRound,
   getSettlementPreview,
   getSettlement: getSettlement,
   finishRoom: finishRoom,

@@ -122,7 +122,7 @@ button::after {
   background: transparent;
 }
 
-.modal-btn, .modal-close, .player-card, .round-delete,
+.modal-btn, .modal-close, .player-card,
 .bottom-btn, .action-btn, .join-scan-btn, .history-entry,
 .active-room-item, .native-score-btn, .qr-action, .theme-toggle,
 .profile-avatar-remove, .filter-tag, .search-icon, .search-clear, button {

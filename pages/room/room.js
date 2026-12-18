@@ -468,7 +468,7 @@ Page({
   notifyScoreOutcome(state) {
     const messages = {
       saved: '上一笔已记入',
-      revoked: '这笔记录已撤销',
+      revoked: '这笔旧记录已失效',
       ended: '房间已结束，这笔未记入',
       missing: '玩家已离开，这笔未记入'
     }
@@ -571,29 +571,6 @@ Page({
       }
       this.setData({ pendingScore: score, keyboardHeight: 0 })
       wx.showToast({ title: '记分待确认，请按原单重试', icon: 'none' })
-    } finally {
-      this.writingRoom = false
-    }
-  },
-
-  async onDeleteRound(e) {
-    const roundId = e.currentTarget.dataset.id
-    const { room, myPlayerId } = this.data
-    if (this.writingRoom || !myPlayerId || room.status !== 'playing' || !room.rounds.some(r => r.id === roundId)) return
-    this.writingRoom = true
-    try {
-      const result = await wx.showModal({ title: '确认删除', content: '删除这条记录？' })
-      if (!result.confirm || this.unloaded || this.data.room.status !== 'playing') return
-      const updated = await interaction.withLoading('删除中', () => api.deleteRound(room.id, roundId))
-      this.applyRemoteRoom(updated)
-      if (this.data.room.rounds.some(r => r.id === roundId)) throw new Error('delete_unconfirmed')
-    } catch (err) {
-      if (this.unloaded) return
-      if (this.data.room.rounds.some(r => r.id === roundId)) await this.refreshAfterWrite()
-      if (this.unloaded) return
-      const removed = !this.data.room.rounds.some(r => r.id === roundId)
-      const title = removed ? '记录已删除' : writeErrorMessage(err, '删除结果待确认，请核对记录')
-      wx.showToast({ title, icon: 'none' })
     } finally {
       this.writingRoom = false
     }

@@ -386,16 +386,6 @@ page {
   text-align: right;
 }
 
-.round-delete {
-  width: 76rpx;
-  height: 76rpx;
-  color: var(--text-dim);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .empty-rounds {
   text-align: center;
   padding: 80rpx 0;

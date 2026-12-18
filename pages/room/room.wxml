@@ -91,7 +91,7 @@
       <view class="form-item">
         <text class="form-label">头像</text>
         <view class="profile-avatar-row">
-          <button class="profile-avatar-upload" size="mini" open-type="chooseAvatar" bindchooseavatar="onChooseProfileAvatar" aria-label="选择微信头像">
+          <button class="profile-avatar-upload" size="mini" open-type="chooseAvatar" bindchooseavatar="onChooseProfileAvatar" binderror="onAvatarError" aria-label="选择微信头像">
             <image wx:if="{{profileAvatarUrl}}" class="profile-avatar-preview" src="{{profileAvatarUrl}}" mode="aspectFill" />
             <view wx:else class="profile-avatar-placeholder">
               <text class="profile-avatar-plus">+</text>

@@ -274,9 +274,15 @@ Page({
 
   onChooseAvatar: function (e) {
     const avatarUrl = e.detail.avatarUrl
-    if (!avatarUrl || !this.data.showEditModal) return
-    this.setData({ editAvatarUrl: avatarUrl })
+    if (!avatarUrl || this.savingProfile || this.unloaded) return
+    if (this.data.showEditModal) {
+      this.setData({ editAvatarUrl: avatarUrl })
+    } else if (e.currentTarget.dataset.header && !this.data.showJoinModal && !this.navigating && !this.creating) {
+      this.editProfile({ ...this.data.profile, avatarUrl })
+    }
   },
+
+  onAvatarError: interaction.onAvatarError,
 
   onRemoveAvatar: function () {
     this.setData({ editAvatarUrl: '' })

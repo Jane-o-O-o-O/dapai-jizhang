@@ -223,12 +223,15 @@ page {
   margin-bottom: 36rpx;
 }
 
-.avatar-wrap {
+button.avatar-wrap {
   position: relative;
   flex-shrink: 0;
-  margin-right: 28rpx;
+  width: 128rpx;
+  height: 128rpx;
+  margin: 0 28rpx 0 0;
   padding: 4rpx;
   border-radius: 50%;
+  box-sizing: border-box;
   background: linear-gradient(135deg, var(--gold), var(--gold-dim));
 }
 

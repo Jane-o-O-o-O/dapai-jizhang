@@ -340,8 +340,12 @@ Page({
   },
 
   onChooseProfileAvatar: function (e) {
-    if (e.detail.avatarUrl) this.setData({ profileAvatarUrl: e.detail.avatarUrl })
+    if (e.detail.avatarUrl && this.data.showProfileModal && !this.savingProfile && !this.unloaded) {
+      this.setData({ profileAvatarUrl: e.detail.avatarUrl })
+    }
   },
+
+  onAvatarError: interaction.onAvatarError,
 
   onRemoveProfileAvatar: function () {
     this.setData({ profileAvatarUrl: '' })

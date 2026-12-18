@@ -41,12 +41,13 @@
     </view>
 
     <view class="profile-header">
-      <view class="avatar-wrap">
+      <button class="avatar-wrap" size="mini" open-type="chooseAvatar" data-header="true"
+        bindchooseavatar="onChooseAvatar" binderror="onAvatarError" aria-label="选择微信头像">
         <image wx:if="{{profile.avatarUrl}}" class="avatar" src="{{profile.avatarUrl}}" mode="aspectFill" />
         <view wx:else class="avatar avatar-default">
           <text class="avatar-icon-text">◉</text>
         </view>
-      </view>
+      </button>
       <view class="profile-info">
         <text class="nickname" wx:if="{{profile.nickname}}">{{profile.nickname}}</text>
         <text class="nickname nickname-placeholder" wx:else>未设置昵称</text>
@@ -145,7 +146,7 @@
         <view class="form-item">
           <text class="form-label">头像</text>
           <view class="profile-avatar-row">
-            <button class="avatar-upload" size="mini" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar" aria-label="选择微信头像">
+            <button class="avatar-upload" size="mini" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar" binderror="onAvatarError" aria-label="选择微信头像">
               <image wx:if="{{editAvatarUrl}}" class="upload-preview" src="{{editAvatarUrl}}" mode="aspectFill" />
               <view wx:else class="upload-placeholder">
                 <text class="upload-icon-text">◉</text>

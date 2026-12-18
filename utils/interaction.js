@@ -15,6 +15,13 @@ function onNicknameInput(event) {
   this.nicknameDraft = event.detail.value
 }
 
+function onAvatarError(event) {
+  const message = event.detail.errMsg || ''
+  if (/cancel/i.test(message)) return
+  const title = /privacy|auth|permission/i.test(message) ? '请允许微信选择头像' : '头像选择失败，请重试'
+  wx.showToast({ title, icon: 'none' })
+}
+
 // 优先使用微信表单提交的最终值。部分 PC 点击只触发 tap，等原生提交和失焦事件后再兜底。
 function submitOnTap(page, handler, initialName) {
   clearTimeout(page.submitTimer)
@@ -50,6 +57,7 @@ async function withLoading(title, operation) {
 module.exports = {
   submittedValue,
   onNicknameInput,
+  onAvatarError,
   submitOnTap,
   onKeyboardHeightChange,
   listenForEscape,
